@@ -41,6 +41,8 @@ import {
   rotateWebhookSecretApi,
   updateProjectApi,
 } from '../consoleApi';
+import { BotnoiBotPicker } from '../BotnoiBotPicker';
+
 
 interface Props {
   project: ProjectItem;
@@ -866,7 +868,7 @@ export function TechniciansTab({ project }: Props) {
 
         {isEditingProjectSettings ? (
           <div className="space-y-4 pt-1">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {[
                 { label: 'ชื่อร้าน', key: 'name', value: projectSettingsForm.name },
                 { label: 'ชื่อสาขา', key: 'branchName', value: projectSettingsForm.branchName },
@@ -874,9 +876,20 @@ export function TechniciansTab({ project }: Props) {
                 { label: 'Chatbot ID (Botnoi)', key: 'botnoiBotId', value: projectSettingsForm.botnoiBotId },
                 { label: 'Voicebot Agent ID', key: 'voiceAgentId', value: projectSettingsForm.voiceAgentId },
               ].map((field) => (
-                <label key={field.key} className="block text-xs text-slate-300 space-y-1">
-                  <span>{field.label}</span>
+                <div key={field.key} className="block text-xs text-slate-300 space-y-1">
+                  <label htmlFor={`setting-${field.key}`} className="block">
+                    {field.label}
+                  </label>
+                  {field.key === 'botnoiBotId' && (
+                    <BotnoiBotPicker
+                      selectedBotId={projectSettingsForm.botnoiBotId}
+                      onSelect={(id) =>
+                        setProjectSettingsForm((prev) => ({ ...prev, botnoiBotId: id }))
+                      }
+                    />
+                  )}
                   <input
+                    id={`setting-${field.key}`}
                     type="text"
                     value={field.value}
                     onChange={(event) =>
@@ -887,9 +900,10 @@ export function TechniciansTab({ project }: Props) {
                     }
                     className="w-full px-3 py-2.5 rounded-lg bg-[#0b0f19] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:border-orange-500"
                   />
-                </label>
+                </div>
               ))}
             </div>
+
 
             <label className="block text-xs text-slate-300 space-y-1">
               <span>ข้อความทักทาย</span>

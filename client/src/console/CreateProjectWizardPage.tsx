@@ -4,6 +4,8 @@ import { Check, Copy, Loader2, ShieldCheck } from 'lucide-react';
 import { BotFeatures, saveNewProject } from './mockConsoleData';
 import { useAuth } from '../context/AuthContext';
 import { createProjectApi } from './consoleApi';
+import { BotnoiBotPicker } from './BotnoiBotPicker';
+
 
 const CATEGORY_PRESETS: Record<string, string[]> = {
   'งานแอร์และเครื่องทำความเย็น': ['ยี่ห้อแอร์', 'ขนาด BTU', 'อาการเสีย', 'ที่อยู่หน้างาน', 'วันนัดหมาย'],
@@ -387,6 +389,13 @@ export function CreateProjectWizardPage() {
                   <label className="block text-xs font-medium text-slate-300 mb-1">
                     รหัส Chatbot ID
                   </label>
+                  <BotnoiBotPicker
+                    selectedBotId={botnoiBotId}
+                    onSelect={(id) => {
+                      setBotnoiBotId(id);
+                      setBotConnectionError('');
+                    }}
+                  />
                   <input
                     type="text"
                     value={botnoiBotId}

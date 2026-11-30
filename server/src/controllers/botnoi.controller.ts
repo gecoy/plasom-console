@@ -4,6 +4,7 @@ import type { AuthRequest } from "../middleware/auth";
 import { MessageSender, TicketStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import {
+  BotnoiApiError,
   buildCommentRequestMessage,
   isBotnoiConfigured,
   listMyBots,
@@ -11,6 +12,7 @@ import {
   REVIEW_POSTBACK_PREFIX,
   REVIEW_SKIP_COMMENT_PREFIX,
 } from "../services/botnoi.service";
+
 
 // ===========================
 // POST /api/botnoi/events?token=<BOTNOI_EVENT_TOKEN>
@@ -492,23 +494,74 @@ export async function handleBotnoiEvent(
   }
 }
 
-/** GET /api/botnoi/bots — ตรวจสถานะการตั้งค่าและดึงรายชื่อบอทของบัญชี */
+function canUseServerBotnoiToken(req: AuthRequest): boolean {
+  if (!req.user) return false;
+  if (req.user.role === "ADMIN") return true;
+  const ownerPhone = (process.env.BOTNOI_OWNER_PHONE || "").replace(/\D/g, "");
+  const userPhone = (req.user.phone || "").replace(/\D/g, "");
+  return Boolean(ownerPhone && userPhone && ownerPhone === userPhone);
+}
+
+/** GET /api/botnoi/bots — ดึงรายชื่อบอทแบบแยกบัญชีใครบัญชีมัน (Multi-tenant SaaS) */
 export async function getBotnoiBots(
-  _req: AuthRequest,
+  req: AuthRequest,
   res: Response,
   next: NextFunction
 ): Promise<void> {
   try {
-    if (!isBotnoiConfigured()) {
-      res.status(503).json({ success: false, configured: false, error: "ยังไม่ได้ตั้งค่า Botnoi API" });
+    const suppliedToken = req.header("x-botnoi-token")?.trim() || "";
+    const isUserScoped = req.header("x-botnoi-scope") === "user";
+
+    // 1. ผู้ใช้ส่ง Token ของบัญชี Botnoi ร้านตัวเองมา -> ดึงเฉพาะบอทของบัญชีนั้น
+    if (suppliedToken) {
+      if (suppliedToken.length > 2048 || /\s/.test(suppliedToken)) {
+        res.status(400).json({
+          success: false,
+          error: "รูปแบบ Botnoi Token ไม่ถูกต้อง (ห้ามมีช่องว่างหรือขึ้นบรรทัดใหม่)",
+        });
+        return;
+      }
+      const bots = await listMyBots(suppliedToken);
+      res.json({ success: true, configured: true, source: "user_token", data: bots });
       return;
     }
+
+    // 2. เรียกจากหน้าเว็บแบบแยกผู้ใช้ แต่ไม่ได้แนบ Token มาเอง -> อนุญาตเฉพาะเจ้าของระบบ
+    if (isUserScoped && !canUseServerBotnoiToken(req)) {
+      res.json({
+        success: true,
+        configured: false,
+        requiresUserToken: true,
+        data: [],
+      });
+      return;
+    }
+
+    // 3. เจ้าของระบบ (หรือชุดทดสอบอัตโนมัติเดิม) ดึงผ่าน Token กลางของเซิร์ฟเวอร์
+    if (!isBotnoiConfigured()) {
+      res.status(503).json({
+        success: false,
+        configured: false,
+        requiresUserToken: true,
+        error: "ยังไม่ได้ตั้งค่า Botnoi API",
+      });
+      return;
+    }
+
     const bots = await listMyBots();
-    res.json({ success: true, configured: true, data: bots });
+    res.json({ success: true, configured: true, source: "server_env", data: bots });
   } catch (err) {
+    if (err instanceof BotnoiApiError && (err.status === 401 || err.status === 403)) {
+      res.status(401).json({
+        success: false,
+        error: "Botnoi Token ไม่ถูกต้องหรือหมดอายุ กรุณาตรวจสอบ Token ของร้านคุณอีกครั้ง",
+      });
+      return;
+    }
     next(err);
   }
 }
+
 
 /** POST /api/botnoi/projects/:projectId/reply — ส่งข้อความแอดมินไปยังห้องลูกค้า */
 export async function sendBotnoiProjectReply(

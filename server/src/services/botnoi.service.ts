@@ -31,8 +31,8 @@ export class BotnoiApiError extends Error {
   }
 }
 
-function getToken(): string {
-  const token = process.env.BOTNOI_CHANNEL_ACCESS_TOKEN;
+function getToken(overrideToken?: string): string {
+  const token = overrideToken?.trim() || process.env.BOTNOI_CHANNEL_ACCESS_TOKEN?.trim();
   if (!token) {
     throw new BotnoiApiError("ยังไม่ได้ตั้งค่า BOTNOI_CHANNEL_ACCESS_TOKEN");
   }
@@ -46,7 +46,8 @@ export function isBotnoiConfigured(): boolean {
 async function botnoiRequest<T>(
   method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
-  body?: unknown
+  body?: unknown,
+  tokenOverride?: string
 ): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -54,7 +55,7 @@ async function botnoiRequest<T>(
     const res = await fetch(`${BOTNOI_API_BASE}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${getToken()}`,
+        Authorization: `Bearer ${getToken(tokenOverride)}`,
         "Content-Type": "application/json",
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -92,10 +93,11 @@ export async function pushMessages(
   });
 }
 
-/** ดึงรายชื่อบอทของบัญชี (GET /developer/platform-api/bot/my) — ใช้ในสเต็ปผูกบอทกับร้าน */
-export async function listMyBots(): Promise<unknown> {
-  return botnoiRequest("GET", "/developer/platform-api/bot/my");
+/** ดึงรายชื่อบอทของบัญชี (GET /developer/platform-api/bot/my) — รองรับทั้ง Token รายร้านและ Token กลาง */
+export async function listMyBots(tokenOverride?: string): Promise<unknown> {
+  return botnoiRequest("GET", "/developer/platform-api/bot/my", undefined, tokenOverride);
 }
+
 
 /** ข้อความขอรีวิวพร้อมปุ่ม 1-5 ดาว (postback data = plasom_review:<รหัสใบงาน>:<ดาว>) */
 export function buildReviewRequestMessage(trackingCode: string): BotnoiOutgoingMessage {

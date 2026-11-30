@@ -375,10 +375,29 @@ export async function sendProjectTicketReplyApi(
   await api.post(`/botnoi/projects/${projectId}/reply`, { ticketId, text });
 }
 
-export async function fetchBotnoiBotsApi(): Promise<{ configured: boolean; data?: unknown }> {
-  const res = await api.get('/botnoi/bots');
-  return { configured: Boolean(res.data?.configured), data: res.data?.data };
+export interface FetchBotnoiBotsResult {
+  configured: boolean;
+  requiresUserToken?: boolean;
+  source?: 'user_token' | 'server_env';
+  data?: unknown;
 }
+
+export async function fetchBotnoiBotsApi(userBotnoiToken?: string): Promise<FetchBotnoiBotsResult> {
+  const cleanToken = userBotnoiToken?.trim() || '';
+  const res = await api.get('/botnoi/bots', {
+    headers: {
+      'x-botnoi-scope': 'user',
+      ...(cleanToken ? { 'x-botnoi-token': cleanToken } : {}),
+    },
+  });
+  return {
+    configured: Boolean(res.data?.configured),
+    requiresUserToken: Boolean(res.data?.requiresUserToken),
+    source: res.data?.source,
+    data: res.data?.data,
+  };
+}
+
 
 // ==========================================
 // 3. Technicians API (Instant Cache)
