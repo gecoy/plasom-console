@@ -550,11 +550,12 @@ export async function getBotnoiBots(
 
     const bots = await listMyBots();
     res.json({ success: true, configured: true, source: "server_env", data: bots });
-  } catch (err) {
+    } catch (err) {
     if (err instanceof BotnoiApiError && (err.status === 401 || err.status === 403)) {
-      res.status(401).json({
+      // ใช้ 422 แทน 401 เพื่อไม่ให้ Axios ฝั่งหน้าเว็บเข้าใจผิดว่า JWT หมดอายุแล้วเด้งไปหน้า Login
+      res.status(422).json({
         success: false,
-        error: "Botnoi Token ไม่ถูกต้องหรือหมดอายุ กรุณาตรวจสอบ Token ของร้านคุณอีกครั้ง",
+        error: "Botnoi Token ไม่ถูกต้องหรือยังไม่ได้เปิดสิทธิการเข้าถึง กรุณาตรวจสอบ Token อีกครั้ง",
       });
       return;
     }
