@@ -37,11 +37,15 @@ import {
   createProjectTechnicianApi,
   updateProjectTechnicianApi,
   deleteProjectTechnicianApi,
+  deleteProjectApi,
   getApiErrorMessage,
   rotateWebhookSecretApi,
+  readCachedTickets,
+  fetchProjectTicketsApi,
   updateProjectApi,
 } from '../consoleApi';
 import { BotnoiBotPicker } from '../BotnoiBotPicker';
+import api from '../../lib/api';
 
 
 interface Props {
@@ -54,6 +58,7 @@ export interface ExtendedTechnician extends Omit<TechnicianItem, 'status'> {
   status: TechStatus;
   phone?: string;
   lineId?: string;
+  area?: string;
   rating?: number;
   reviewCount?: number;
   completedJobs?: number;
@@ -128,7 +133,8 @@ function mapApiTech(t: any, projectId: string): ExtendedTechnician {
     name: t.name,
     specialty: t.specialty || 'ช่างประจำร้าน',
     phone: t.phone || '-',
-    lineId: t.area && t.area !== '-' ? t.area : '',
+    lineId: t.lineId || '',
+    area: t.area || '',
     activeJobs: Number(t.activeJobs ?? t._count?.tickets ?? 0),
     status,
     rating: t.rating ? Number(t.rating) : undefined,
@@ -172,12 +178,14 @@ export function TechniciansTab({ project }: Props) {
     }
   }, [isDemo, project.id]);
 
-  useEffect(() => {
-    reloadTechs();
-  }, [reloadTechs]);
+  useEffect(() => { reloadTechs(); if (!isDemo) api.get('/projects/'+project.id+'/tickets').then((res) => { const payload=res.data?.data; setProjectTickets(Array.isArray(payload)?payload:Array.isArray(payload?.tickets)?payload.tickets:[]); }).catch(() => setProjectTickets(readCachedTickets(project.id))); }, [reloadTechs, isDemo, project.id]);
 
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState('');
+  const [projectTickets, setProjectTickets] = useState<any[]>(() => readCachedTickets(project.id));
+  const [deleteProjectText, setDeleteProjectText] = useState('');
+  const [showDeleteProject, setShowDeleteProject] = useState(false);
+  const [deletingProject, setDeletingProject] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | TechStatus>('ALL');
 
   // Modal States
@@ -285,6 +293,7 @@ export function TechniciansTab({ project }: Props) {
     try {
       const result = await rotateWebhookSecretApi(project.id);
       setRotatedWebhookSecret(result.webhookSecret);
+      sessionStorage.setItem(`plasom_webhook_secret_${project.id}`, result.webhookSecret);
       showToast('สุ่ม Webhook Secret ใหม่แล้ว กรุณาอัปเดตรหัสนี้บน Botnoi ทันที');
     } catch (err) {
       showToast(getApiErrorMessage(err, 'สุ่ม Webhook Secret ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง'), 'error');
@@ -299,6 +308,8 @@ export function TechniciansTab({ project }: Props) {
       !q ||
       t.name.toLowerCase().includes(q) ||
       t.specialty.toLowerCase().includes(q) ||
+      (t.area || '').toLowerCase().includes(q) ||
+
       (t.phone || '').includes(q) ||
       (t.lineId || '').toLowerCase().includes(q);
     const matchStatus = statusFilter === 'ALL' || t.status === statusFilter;
@@ -438,17 +449,31 @@ export function TechniciansTab({ project }: Props) {
     }
   };
 
-  // Simulate Line Dispatch Notification (ข้อ 6)
-  const handleSendNotification = (tech: ExtendedTechnician) => {
-    if (tech.status === 'INACTIVE') {
-      showToast(`⚠️ ช่าง "${tech.name}" กำลังพักงาน/ปิดใช้งานอยู่ ไม่สามารถส่งงานได้`, 'error');
-      return;
-    }
-    showToast(
-      `📲 ส่งข้อความแจ้งเตือนผ่าน LINE (${tech.lineId || 'LINE Official'}) ไปยัง "${tech.name}" เรียบร้อยแล้ว`,
-      'success'
-    );
+  // Copy work summary for technician to paste into LINE
+  const handleSendNotification = async (tech: ExtendedTechnician) => {
+    if (tech.status === 'INACTIVE') { showToast('ช่างนี้ปิดรับงานอยู่', 'error'); return; }
+    try {
+      let rows = readCachedTickets(project.id);
+      try { const response=await api.get('/projects/'+project.id+'/tickets'); const payload=response.data?.data; rows=Array.isArray(payload)?payload:Array.isArray(payload?.tickets)?payload.tickets:rows; setProjectTickets(rows); } catch { /* use cache */ }
+      const jobs = rows.filter((t:any) => (t.technicianId===tech.id || t.technician?.id===tech.id || t.assignedTechnicianId===tech.id || t.assignedTo?.id===tech.id || t.technicianName===tech.name) && !['COMPLETED','CANCELLED','CANCELED','DONE','CLOSED'].includes(String(t.status||'').toUpperCase()));
+      const date = new Intl.DateTimeFormat('th-TH-u-ca-buddhist',{dateStyle:'long'}).format(new Date());
+      const content = 'สรุปงาน '+tech.name+' • '+date+'\n\n'+(jobs.length ? jobs.map((t:any)=>[
+        'ใบงาน: '+(t.trackingCode||t.ticketCode||(String(t.id||'').startsWith('CC-')?t.id:'CC-'+String(t.id||'').slice(-8).toUpperCase())),
+        'ลูกค้า: '+(t.customerName||t.customer?.name||'-'),
+        'อุปกรณ์: '+(t.brand||t.equipment||t.subject||'-'),
+        'ปัญหา: '+(t.symptom||t.description||'-'),
+        'สถานที่: '+(t.address||t.location||'-'),
+        'นัดหมาย: '+(t.preferredDate||t.appointmentDate ? new Date(t.preferredDate||t.appointmentDate).toLocaleDateString('th-TH') : '-')
+      ].join('\n')).join('\n\n') : 'วันนี้ไม่มีงานค้างที่ได้รับมอบหมาย');
+      await navigator.clipboard.writeText(content);
+      showToast('คัดลอกสรุปงานแล้ว ให้นำไปส่งใน LINE');
+    } catch { showToast('คัดลอกสรุปงานไม่สำเร็จ','error'); }
   };
+
+  const getOpenJobCount = (tech: ExtendedTechnician) => projectTickets.filter((ticket:any) => (ticket.technicianId===tech.id || ticket.technician?.id===tech.id || ticket.assignedTechnicianId===tech.id || ticket.assignedTo?.id===tech.id || ticket.technicianName===tech.name) && ['RECEIVED','IN_PROGRESS'].includes(String(ticket.status||'').toUpperCase())).length;
+
+  const exportTechniciansCsv = () => { const rows = [['ชื่อช่าง','เบอร์โทร','พื้นที่','ทักษะ','สถานะ','จำนวนงานคงค้าง'], ...allProjectTechs.map(t => [t.name,t.phone||'',t.area||'',t.specialty,t.status,getOpenJobCount(t)])]; const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download='technicians.csv'; a.click(); URL.revokeObjectURL(a.href); };
+  const handleDeleteProject = async () => { if (deleteProjectText !== project.name) return; setDeletingProject(true); try { await api.delete('/projects/'+project.id); removeProjectFromCache(project.id,user?.id); window.location.assign('/projects'); } catch (err) { showToast(getApiErrorMessage(err,'ลบโปรเจกต์ไม่สำเร็จ'),'error'); setDeletingProject(false); } };
 
   // Append Quick Skill Tag
   const handleAppendSkill = (skill: string, isEdit = false) => {
@@ -614,7 +639,7 @@ export function TechniciansTab({ project }: Props) {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ค้นหาชื่อช่าง, ความถนัด, เบอร์โทร หรือ LINE ID..."
+            placeholder="ค้นหาชื่อช่าง, ความถนัด, พื้นที่, เบอร์โทร หรือ LINE ID..."
             className="w-full pl-10 pr-8 h-[38px] rounded-xl bg-[#070b14]/90 border border-slate-700/80 text-xs text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:ring-1 focus:ring-orange-500/25 focus:outline-none transition-all"
           />
           {searchQuery && (
@@ -783,18 +808,18 @@ export function TechniciansTab({ project }: Props) {
                       <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
                         <span>คิวงานวันนี้</span>
                         <span className="font-medium text-slate-200">
-                          {tech.activeJobs} / {tech.maxDailyJobs || 4} เคส
+                          {getOpenJobCount(tech)} / {tech.maxDailyJobs || 4} เคส
                         </span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
-                            tech.activeJobs >= (tech.maxDailyJobs || 4)
+                            getOpenJobCount(tech) >= (tech.maxDailyJobs || 4)
                               ? 'bg-amber-400'
                               : 'bg-orange-500'
                           }`}
                           style={{
-                            width: `${Math.min(100, (tech.activeJobs / (tech.maxDailyJobs || 4)) * 100)}%`,
+                            width: `${Math.min(100, (getOpenJobCount(tech) / (tech.maxDailyJobs || 4)) * 100)}%`,
                           }}
                         />
                       </div>
@@ -846,6 +871,9 @@ export function TechniciansTab({ project }: Props) {
           })}
         </div>
       )}
+
+      <div className="flex justify-end gap-2"><button type="button" onClick={exportTechniciansCsv} className="px-3 py-2 rounded-lg border border-slate-700 text-xs">ส่งออก CSV</button><button type="button" onClick={() => setShowDeleteProject(true)} className="px-3 py-2 rounded-lg border border-red-500/40 text-xs text-red-300">Danger Zone · ลบโปรเจกต์</button></div>
+      {showDeleteProject && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4"><div className="w-full max-w-md rounded-2xl border border-red-500/30 bg-[#111827] p-6 space-y-4 text-white"><h3 className="font-bold text-lg text-red-300">ลบโปรเจกต์นี้ถาวร</h3><p className="text-sm text-slate-300">พิมพ์ชื่อโปรเจกต์ <b>{project.name}</b> เพื่อยืนยันการลบ</p><input value={deleteProjectText} onChange={e=>setDeleteProjectText(e.target.value)} className="w-full rounded-lg bg-[#0b0f19] border border-slate-700 p-3 text-sm"/><div className="flex justify-end gap-2"><button type="button" onClick={()=>setShowDeleteProject(false)} className="px-4 py-2 rounded-lg bg-slate-800 text-sm">ยกเลิก</button><button type="button" disabled={deleteProjectText!==project.name||deletingProject} onClick={handleDeleteProject} className="px-4 py-2 rounded-lg bg-red-600 text-sm disabled:opacity-40">{deletingProject?'กำลังลบ...':'ยืนยันลบ'}</button></div></div></div>}
 
       {/* Bot Connection Settings Box (Navy Theme) */}
       <div className="bg-[#111827] p-6 rounded-2xl border border-slate-800 shadow-sm space-y-4">

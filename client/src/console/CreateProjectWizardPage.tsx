@@ -143,6 +143,10 @@ export function CreateProjectWizardPage() {
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<'url' | 'secret' | 'prompt' | 'body' | null>(null);
   const [copyError, setCopyError] = useState('');
+  const [hasCopiedSecret, setHasCopiedSecret] = useState(false);
+  const [confirmSavedSecret, setConfirmSavedSecret] = useState(false);
+  const [showBotIdHelp, setShowBotIdHelp] = useState(false);
+  const [fieldWarning, setFieldWarning] = useState('');
 
   const handleCategoryChange = (newCategory: string) => {
     setCategory(newCategory);
@@ -154,7 +158,11 @@ export function CreateProjectWizardPage() {
   const addRequiredField = () => {
     const field = newField.trim();
     if (!field) return;
-    setRequiredFields((prev) => (prev.includes(field) ? prev : [...prev, field]));
+    if (field.length > 40) { setFieldWarning('หัวข้อยาวเกิน 40 ตัวอักษร'); return; }
+    if (requiredFields.some((item) => item.toLowerCase() === field.toLowerCase())) { setFieldWarning('หัวข้อนี้มีอยู่แล้ว'); return; }
+    if (requiredFields.length >= 12) { setFieldWarning('เพิ่มหัวข้อได้สูงสุด 12 รายการ'); return; }
+    setFieldWarning('');
+    setRequiredFields((prev) => [...prev, field]);
     setNewField('');
   };
 
@@ -176,6 +184,7 @@ export function CreateProjectWizardPage() {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
+      if (key === 'secret') setHasCopiedSecret(true);
       setCopyError('');
       setTimeout(() => setCopiedKey(null), 2000);
     } catch {
@@ -223,6 +232,7 @@ export function CreateProjectWizardPage() {
 
       // ซิงก์เข้า local cache ด้วยเพื่อให้ ConsoleLayout เปิดต่อได้ไร้รอยต่อ
       saveNewProject(project, user?.id);
+      if (webhookSecret) sessionStorage.setItem(`plasom_webhook_secret_${project.id}`, webhookSecret);
 
       const fullWebhookUrl = webhookUrl.startsWith('http')
         ? webhookUrl
@@ -378,6 +388,7 @@ export function CreateProjectWizardPage() {
                     </button>
                   </span>
                 ))}
+                {fieldWarning && <p className="text-xs text-amber-400">{fieldWarning}</p>}
                 {requiredFields.length === 0 && (
                   <span className="text-xs text-slate-500">ยังไม่มีหัวข้อคำถาม</span>
                 )}
@@ -386,7 +397,8 @@ export function CreateProjectWizardPage() {
                 <input
                   type="text"
                   value={newField}
-                  onChange={(e) => setNewField(e.target.value)}
+                  maxLength={40}
+                  onChange={(e) => { setNewField(e.target.value); if (e.target.value.length >= 40) setFieldWarning('จำกัด 40 ตัวอักษรต่อหัวข้อ'); else setFieldWarning(''); }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
@@ -411,6 +423,7 @@ export function CreateProjectWizardPage() {
                   เติมค่าเริ่มต้นตามหมวด
                 </button>
               </div>
+              <div className="mt-4 p-4 rounded-xl border border-slate-800 bg-[#0b0f19]"><div className="text-xs text-slate-300 mb-2">ตัวอย่างบทสนทนา AI ของร้านคุณ (Live Preview)</div><div className="p-3 rounded-lg bg-emerald-500/10 text-sm text-emerald-100 mb-3">{greetingMessage}</div><ul className="list-disc pl-5 text-xs text-slate-400">{requiredFields.map((f,i)=><li key={i}>{f}</li>)}</ul></div>
               <p className="text-xs text-slate-400 mt-1.5">
                 ข้อมูลส่วนนี้จะถูกเก็บแบบยืดหยุ่น (JSON / Free Text) ทำให้รองรับงานซ่อมได้ทุกประเภทโดยไม่ต้องแก้ฐานข้อมูล
               </p>
@@ -420,7 +433,7 @@ export function CreateProjectWizardPage() {
               <button
                 type="button"
                 onClick={handleProceedToBotSettings}
-                className="px-6 py-2.5 rounded-xl bg-orange-500 text-white text-sm font-semibold hover:bg-orange-600 cursor-pointer"
+                className="px-6 py-2.5 rounded-xl bg-orange-500 text-white text-sm font-semibold hover:bg-orange-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 ถัดไป: ตั้งค่าบอท AI
               </button>
@@ -475,6 +488,8 @@ export function CreateProjectWizardPage() {
                   <label className="block text-xs font-medium text-slate-300 mb-1">
                     รหัส Chatbot ID
                   </label>
+                  <button type="button" onClick={() => setShowBotIdHelp(v => !v)} className="mb-2 text-xs text-sky-300 underline">ดูวิธีหารหัส Chatbot ID ใน 10 วินาที</button>
+                  {showBotIdHelp && <p className="mb-3 text-xs text-slate-300">1. เปิดบอทใน console.botnoi.ai  2. ดู URL หลัง /bot/ หรือวาง URL ทั้งหมดในช่องนี้  3. ระบบจะแยก Chatbot ID ให้อัตโนมัติ หรือเลือกจาก Botnoi Bot Picker</p>}
                   <BotnoiBotPicker
                     selectedBotId={botnoiBotId}
                     onSelect={(id) => {
@@ -486,10 +501,12 @@ export function CreateProjectWizardPage() {
                     type="text"
                     value={botnoiBotId}
                     onChange={(e) => {
-                      setBotnoiBotId(e.target.value);
-                      if (e.target.value.trim() || voiceAgentId.trim()) setBotConnectionError('');
+                      const raw=e.target.value;
+                      const match=raw.match(/[?&](?:botnoiBotId|botId|chatbotId|id)=([A-Za-z0-9_-]+)/i)||raw.match(/(?:bot|chatbot)[\/_-]([A-Za-z0-9_-]{6,})/i);
+                      setBotnoiBotId(match?match[1]:raw);
+                      if(raw.trim()||voiceAgentId.trim())setBotConnectionError('');
                     }}
-                    placeholder="[ใส่รหัส Chatbot ID]"
+                    placeholder="[ใส่รหัส Chatbot ID หรือ URL]"
                     className="w-full px-3 py-2 rounded-lg bg-[#111827] border border-slate-700 text-sm text-slate-100"
                   />
                 </div>
@@ -721,10 +738,22 @@ export function CreateProjectWizardPage() {
                   </div>
                 </div>
 
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
+                  <p className="text-sm font-semibold text-amber-200">สำคัญ: Webhook Secret แสดงเพียงครั้งเดียวเพื่อความปลอดภัย</p>
+                  <p className="text-xs text-amber-100/80">Secret ใช้ยืนยันคำขอจาก Botnoi กรุณาเก็บไว้ในที่ปลอดภัย</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type='button' onClick={() => handleCopy(createdResult.webhookSecret, 'secret')} className='px-3 py-2 rounded-lg bg-slate-800 text-xs text-white'>คัดลอก Secret</button>
+                    <button type="button" onClick={() => { const content = ["ร้าน: "+name,"สาขา: "+branchName,"Chatbot ID: "+botnoiBotId,"Webhook URL: "+createdResult.webhookUrl,"Webhook Secret: "+createdResult.webhookSecret,"Header: x-webhook-secret","API_BODY_TEMPLATE:",API_BODY_TEMPLATE,"SYSTEM PROMPT:",createdResult.systemPrompt].join("\n\n"); const blob=new Blob([content],{type:"text/plain;charset=utf-8"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="plasom-bot-setup-"+createdResult.projectId+".txt"; a.click(); URL.revokeObjectURL(url); setHasCopiedSecret(true); }} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-white">ดาวน์โหลดชุดตั้งค่าบอท (.txt)</button>
+                    <button type="button" onClick={() => handleCopy(["ร้าน: "+name,"สาขา: "+branchName,"Chatbot ID: "+botnoiBotId,"Webhook URL: "+createdResult.webhookUrl,"Webhook Secret: "+createdResult.webhookSecret,"API_BODY_TEMPLATE:",API_BODY_TEMPLATE,"SYSTEM PROMPT:",createdResult.systemPrompt].join("\n\n"),"prompt")} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-white">คัดลอกชุดตั้งค่าทั้งหมดในคลิกเดียว</button>
+                  </div>
+                  <label className="flex items-start gap-2 text-xs text-slate-200"><input type="checkbox" checked={confirmSavedSecret} onChange={(e) => setConfirmSavedSecret(e.target.checked)} className="mt-0.5"/>ฉันได้คัดลอกและเก็บรหัสลับ x-webhook-secret ไว้ในที่ปลอดภัยเรียบร้อยแล้ว</label>
+                  {!hasCopiedSecret && !confirmSavedSecret && <p className="text-xs text-rose-300">ต้องคัดลอก Secret หรือยืนยันการบันทึกก่อนเข้าสู่ Dashboard</p>}
+                </div>
                 <div className="pt-2 flex justify-end">
                   <button
                     type="button"
                     onClick={() => navigate(`/projects/${createdResult.projectId}`)}
+                    disabled={!hasCopiedSecret && !confirmSavedSecret}
                     className="px-6 py-2.5 rounded-xl bg-orange-500 text-white text-sm font-semibold hover:bg-orange-600 cursor-pointer"
                   >
                     เข้าสู่ Dashboard ของร้านนี้ →
