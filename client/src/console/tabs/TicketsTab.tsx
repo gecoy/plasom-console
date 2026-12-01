@@ -17,7 +17,6 @@ import {
   Clock,
   Wrench,
   CheckCircle2,
-  XCircle,
   ShieldAlert,
   User,
   Filter,
@@ -185,10 +184,6 @@ function formatThaiDate(dateStr: string, short = false) {
   try {
     const d = new Date(dateStr);
     const months = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
-    const fullMonths = [
-      'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-      'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
-    ];
     if (short) {
       return `${d.getDate()} ${months[d.getMonth()]}`;
     }
@@ -258,7 +253,10 @@ function collectTicketImageUrls(t: any): string[] {
   const push = (v: unknown) => {
     const url =
       typeof v === 'string' ? v : v && typeof v === 'object' ? (v as { url?: unknown }).url : undefined;
-    if (typeof url === 'string' && url.trim() !== '') out.push(url.trim());
+    if (typeof url !== 'string') return;
+    const clean = url.trim();
+    // รับเฉพาะ http(s) หรือ path ของเซิร์ฟเวอร์ (/uploads/...) กันลิงก์อันตรายอย่าง javascript:
+    if (/^https?:\/\//i.test(clean) || (clean.startsWith('/') && !clean.startsWith('//'))) out.push(clean);
   };
   if (Array.isArray(t?.images)) t.images.forEach(push);
   if (Array.isArray(t?.imageUrls)) t.imageUrls.forEach(push);
@@ -916,7 +914,13 @@ export function TicketsTab({ project }: Props) {
       );
       setTickets(rawTickets.map((t: any) => mapRawTicketToExtended(t, project.id)));
     } catch {
-      // fallback: ใช้ข้อมูลจาก cache ต่อไป
+      if (myLoad !== liveLoadId.current) return;
+      // โหลดจากระบบไม่ได้: ย้อนจอกลับไปเป็นข้อมูลล่าสุดที่บันทึกสำเร็จ (cache)
+      // กันกรณีบันทึกพลาดแล้วจอยังโชว์ค่าที่ไม่ได้บันทึกจริง
+      const cached = readCachedTickets(project.id);
+      if (cached.length > 0) {
+        setTickets(cached.map((t: any) => mapRawTicketToExtended(t, project.id)));
+      }
     }
   }, [project.id]);
 
@@ -1006,7 +1010,7 @@ export function TicketsTab({ project }: Props) {
   const [closingTicket, setClosingTicket] = useState<ExtendedTicket | null>(null);
   const [closingCost, setClosingCost] = useState('1500');
   const [closingNotes, setClosingNotes] = useState('ตรวจเช็กและซ่อมแซมเรียบร้อย พร้อมทดสอบการทำงาน');
-  const [closingPhoto, setClosingPhoto] = useState('https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=300');
+  const [closingPhoto] = useState('https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=300');
 
   // Modal: Webhook Logs
   const [isWebhookModalOpen, setIsWebhookModalOpen] = useState(false);
@@ -1122,6 +1126,14 @@ export function TicketsTab({ project }: Props) {
       : getInitialInvoiceItems(selectedTicket)
     : [];
   const invoiceDraftTotal = sumInvoiceItems(invoiceDraft);
+  // ร่างต่างจากที่บันทึกในระบบหรือไม่ (กันเข้าใจผิดว่าบันทึกแล้ว)
+  const isInvoiceDirty = selectedTicket
+    ? JSON.stringify(
+        invoiceDraft
+          .map((it) => ({ name: it.name.trim(), qty: Number(it.qty) || 0, price: Number(it.price) || 0 }))
+          .filter((it) => it.name !== '')
+      ) !== JSON.stringify(readInvoiceItems(selectedTicket.extraDetails))
+    : false;
 
   const updateInvoiceDraft = (items: InvoiceItem[]) => {
     if (!selectedTicket) return;
@@ -1243,7 +1255,8 @@ export function TicketsTab({ project }: Props) {
     </div>
     <div class="doc">
       <div class="doc-title">ใบเสร็จรับเงิน</div>
-      <div>เลขที่อ้างอิง: ${escapeHtml(t.trackingCode)}</div>
+      <div>เลขที่: ${escapeHtml(t.invoiceNumber || `INV-${t.trackingCode}`)}</div>
+      <div>รหัสงาน: ${escapeHtml(t.trackingCode)}</div>
       <div>วันที่ออกเอกสาร: ${escapeHtml(docDate)}</div>
     </div>
   </div>
@@ -2466,10 +2479,10 @@ export function TicketsTab({ project }: Props) {
                         getTechJobCountOnDate(ticket.assignedTechName, ticket.preferredDate, ticket.id) >= 2;
 
                       // Relative date indicator
-                      const todayStr = new Date().toISOString().slice(0, 10);
-                      const tomorrowDate = new Date();
-                      tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-                      const tomorrowStr = tomorrowDate.toISOString().slice(0, 10);
+                      // ใช้วันที่ตามเวลาเครื่อง (ไทย) ไม่ใช้ toISOString ที่เป็นเวลา UTC
+                      const todayStr = slaToday;
+                      const tomorrowDate = new Date(slaNowMs + 24 * 60 * 60 * 1000);
+                      const tomorrowStr = `${tomorrowDate.getFullYear()}-${String(tomorrowDate.getMonth() + 1).padStart(2, '0')}-${String(tomorrowDate.getDate()).padStart(2, '0')}`;
                       const isDateToday = ticket.preferredDate === todayStr;
                       const isDateTomorrow = ticket.preferredDate === tomorrowStr;
                       const isOverdue = ticket.preferredDate && ticket.preferredDate < todayStr && ticket.status !== 'COMPLETED' && ticket.status !== 'CANCELLED';
@@ -5120,6 +5133,11 @@ export function TicketsTab({ project }: Props) {
 
                 {/* Action Buttons */}
                 <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                  {isInvoiceDirty && (
+                    <span className="mr-auto text-[11px] font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2.5 py-1 rounded-lg">
+                      มีรายการที่ยังไม่ได้บันทึกลงใบงาน
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={handleCopyReceiptSummary}
@@ -5769,7 +5787,6 @@ export function TicketsTab({ project }: Props) {
                                     ? {
                                         ...t,
                                         status: 'COMPLETED',
-                                        cost: t.cost || 1200,
                                         evidencePhoto:
                                           t.evidencePhoto ||
                                           'https://images.unsplash.com/photo-1621905251918-48416bd8575a?w=400&auto=format&fit=crop&q=80',
