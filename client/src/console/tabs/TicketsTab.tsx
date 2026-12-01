@@ -43,13 +43,19 @@ import {
   Star,
   FileText,
   Zap,
-  Navigation,
   Repeat,
   Layers,
   TrendingUp,
   Award,
   Copy,
   ChevronDown,
+  Columns3,
+  Link2,
+  Trash2,
+  Save,
+  ClipboardCopy,
+  Store,
+  MessageCircle,
 } from 'lucide-react';
 import {
   MOCK_THREADS,
@@ -113,6 +119,10 @@ export interface ExtendedTicket extends Omit<ConsoleTicket, 'status'> {
   csatRating?: number;
   csatComment?: string;
   invoiceNumber?: string;
+  /** เวลาที่รับใบงานเข้าระบบ (ใช้คำนวณ SLA) */
+  createdAt?: string;
+  /** รูปอาการที่ลูกค้าส่งมา */
+  imageUrls?: string[];
 }
 
 // 5 Status Configurations with Exact Pill Styling
@@ -211,6 +221,145 @@ function getTodayLocalDateStr(): string {
 function getChannelLabel(channel: string): string {
   if (channel === 'Walk-in') return 'หน้าร้าน / โทรศัพท์';
   return channel;
+}
+
+// ===== ก้อน 3: รายการค่าใช้จ่าย / SLA / Kanban / พอร์ทัลช่าง =====
+export interface InvoiceItem {
+  name: string;
+  qty: number;
+  price: number;
+}
+
+/** อ่านรายการค่าใช้จ่ายที่บันทึกไว้ใน extraFields._invoiceItems */
+function readInvoiceItems(extra: unknown): InvoiceItem[] {
+  const raw =
+    extra && typeof extra === 'object' ? (extra as Record<string, unknown>)._invoiceItems : undefined;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((it: any) => ({
+      name: String(it?.name ?? '').slice(0, 120),
+      qty: Number(it?.qty) || 0,
+      price: Number(it?.price) || 0,
+    }))
+    .filter((it) => it.name.trim() !== '' || it.qty > 0 || it.price > 0);
+}
+
+function sumInvoiceItems(items: InvoiceItem[]): number {
+  return items.reduce((sum, it) => sum + (Number(it.qty) || 0) * (Number(it.price) || 0), 0);
+}
+
+function formatMoney(n: number): string {
+  return n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** รวม URL รูปอาการจาก images ([{url}] หรือ string[]) และ imageUrls */
+function collectTicketImageUrls(t: any): string[] {
+  const out: string[] = [];
+  const push = (v: unknown) => {
+    const url =
+      typeof v === 'string' ? v : v && typeof v === 'object' ? (v as { url?: unknown }).url : undefined;
+    if (typeof url === 'string' && url.trim() !== '') out.push(url.trim());
+  };
+  if (Array.isArray(t?.images)) t.images.forEach(push);
+  if (Array.isArray(t?.imageUrls)) t.imageUrls.forEach(push);
+  return Array.from(new Set(out));
+}
+
+const SLA_SUBMITTED_MS = 24 * 60 * 60 * 1000;
+
+/** งานค้าง: ยังรอดำเนินการเกิน 24 ชม. หลังรับเรื่อง หรือเลยวันนัดแล้วแต่ยังไม่ปิด/ยกเลิก */
+function isTicketSlaOverdue(t: ExtendedTicket, nowMs: number, todayStr: string): boolean {
+  if (t.status === 'COMPLETED' || t.status === 'CANCELLED') return false;
+  if (t.status === 'PENDING' && t.createdAt) {
+    const created = Date.parse(t.createdAt);
+    if (!Number.isNaN(created) && nowMs - created > SLA_SUBMITTED_MS) return true;
+  }
+  return Boolean(t.preferredDate) && t.preferredDate < todayStr;
+}
+
+/** เบอร์ที่โทรออกได้จริง (ไม่ว่าง ไม่มีตัว x และไม่ใช่เบอร์ปิดบัง 0000000) */
+function isCallablePhone(phone?: string): boolean {
+  const p = (phone || '').replace(/[\s-]/g, '');
+  if (p === '') return false;
+  if (/x/i.test(p)) return false;
+  if (p.endsWith('0000000')) return false;
+  return true;
+}
+
+/** ลูกค้านำเครื่องมาส่งที่ร้านเอง */
+function isWalkInTicket(t: ExtendedTicket): boolean {
+  const addr = t.address || '';
+  return t.channel === 'Walk-in' || addr.includes('หน้าร้าน') || addr.includes('เข้าอู่');
+}
+
+function escapeHtml(v: unknown): string {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => {
+    if (c === '&') return '&amp;';
+    if (c === '<') return '&lt;';
+    if (c === '>') return '&gt;';
+    if (c === '"') return '&quot;';
+    return '&#39;';
+  });
+}
+
+/** สรุปฟิลด์เฉพาะงาน (ไม่รวมคีย์ระบบที่ขึ้นต้นด้วย _) */
+function summarizeExtraFields(extra: unknown): string {
+  if (!extra || typeof extra !== 'object') return '';
+  return Object.entries(extra as Record<string, unknown>)
+    .filter(([k, v]) => !k.startsWith('_') && v !== undefined && v !== null && String(v).trim() !== '')
+    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+    .join('; ');
+}
+
+const KANBAN_COLUMNS: { status: TicketStatus; backend: string }[] = [
+  { status: 'PENDING', backend: 'SUBMITTED' },
+  { status: 'ASSIGNED', backend: 'RECEIVED' },
+  { status: 'IN_PROGRESS', backend: 'IN_PROGRESS' },
+  { status: 'COMPLETED', backend: 'COMPLETED' },
+  { status: 'CANCELLED', backend: 'CANCELLED' },
+];
+
+const KANBAN_NEXT: Partial<Record<TicketStatus, { next: TicketStatus; label: string; className: string }>> = {
+  PENDING: {
+    next: 'ASSIGNED',
+    label: 'รับเรื่อง →',
+    className: 'bg-blue-500/15 text-blue-300 border-blue-500/30 hover:bg-blue-500/25',
+  },
+  ASSIGNED: {
+    next: 'IN_PROGRESS',
+    label: 'เริ่มซ่อม →',
+    className: 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25',
+  },
+  IN_PROGRESS: {
+    next: 'COMPLETED',
+    label: 'ปิดงานเสร็จสิ้น ✓',
+    className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25',
+  },
+};
+
+function ChannelPill({ channel }: { channel: string }) {
+  const tone =
+    channel === 'LINE OA'
+      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+      : channel === 'Walk-in'
+      ? 'bg-blue-500/10 text-blue-400 border-blue-500/25'
+      : 'bg-orange-500/10 text-orange-400 border-orange-500/25';
+  return (
+    <span
+      className={`text-[10px] px-2 py-0.5 rounded-full font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${tone}`}
+    >
+      {getChannelLabel(channel)}
+    </span>
+  );
+}
+
+function SlaBadge() {
+  return (
+    <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold border inline-flex items-center gap-1 whitespace-nowrap bg-red-500/15 text-red-300 border-red-500/40">
+      <AlertCircle className="w-2.5 h-2.5 shrink-0" />
+      <span>ค้างดำเนินการ</span>
+    </span>
+  );
 }
 
 // Custom Dark Date RANGE Picker Component (รองรับการเลือกช่วงวันที่ เช่น 1 ต.ค. - 8 ต.ค.)
@@ -703,6 +852,12 @@ function mapRawTicketToExtended(t: any, projectId: string): ExtendedTicket {
     status: mapBackendStatusToUi(t.status, Boolean(t.technician?.name || t.technicianId)),
     assignedTechName: t.technician?.name || undefined,
     extraDetails: extra,
+    cost: (() => {
+      const items = readInvoiceItems(extra);
+      return items.length > 0 ? sumInvoiceItems(items) : undefined;
+    })(),
+    createdAt: t.createdAt ? String(t.createdAt) : undefined,
+    imageUrls: collectTicketImageUrls(t),
     csatRating: t.review?.rating,
     csatComment: t.review?.comment,
     internalNotes: [
@@ -775,7 +930,7 @@ export function TicketsTab({ project }: Props) {
 
 
   // View Switcher (ตารางใบงาน, ปฏิทินงาน, แดชบอร์ดสถิติ)
-  const [activeView, setActiveView] = useState<'table' | 'calendar' | 'dashboard'>('table');
+  const [activeView, setActiveView] = useState<'table' | 'kanban' | 'calendar' | 'dashboard'>('table');
 
   // Calendar View Month/Year State (สำหรับหน้าปฏิทินเต็มเดือน)
   const [calDate, setCalDate] = useState(() => {
@@ -791,6 +946,14 @@ export function TicketsTab({ project }: Props) {
   const [channelFilter, setChannelFilter] = useState<string>('ALL');
   const [dateRange, setDateRange] = useState<DateRange>({ start: '', end: '' });
   const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
+  // ตัวกรองด่วน: เฉพาะงานค้างดำเนินการ / เกินกำหนด
+  const [slaOnly, setSlaOnly] = useState(false);
+  // เวลาอ้างอิงสำหรับ SLA อัปเดตทุก 1 นาที
+  const [slaNowMs, setSlaNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setSlaNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Sorting & Pagination
   const [sortBy, setSortBy] = useState<'date-desc' | 'date-asc' | 'code-asc' | 'urgent-desc'>('date-desc');
@@ -823,6 +986,12 @@ export function TicketsTab({ project }: Props) {
   // Phase 3: Mobile Simulator Modal
   const [isMobileSimModalOpen, setIsMobileSimModalOpen] = useState(false);
   const [mobileSimTechName, setMobileSimTechName] = useState('');
+  const [mobileSimTab, setMobileSimTab] = useState<'queue' | 'history'>('queue');
+  const [mobileSimSearch, setMobileSimSearch] = useState('');
+
+  // ร่างรายการค่าใช้จ่ายของใบงานที่เปิดอยู่ (ผูกกับ id ใบงาน เปิดใบอื่นจะเริ่มจากค่าที่บันทึกไว้)
+  const [invoiceDraftState, setInvoiceDraftState] = useState<{ ticketId: string; items: InvoiceItem[] } | null>(null);
+  const [isSavingInvoice, setIsSavingInvoice] = useState(false);
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingTicket, setEditingTicket] = useState<ExtendedTicket | null>(null);
@@ -888,7 +1057,229 @@ export function TicketsTab({ project }: Props) {
     }
   };
 
+
+  // ===== ก้อน 3: คัดลอกลิงก์ / ใบเสร็จ =====
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // ใช้วิธีสำรองด้านล่าง
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopyStatusLink = async (ticket: ExtendedTicket) => {
+    const statusLabel = STATUS_CONFIG[ticket.status]?.label || ticket.status;
+    const text =
+      `อัปเดตสถานะงานซ่อมร้าน ${project.name} รหัส ${ticket.trackingCode} ` +
+      `ปัจจุบันอยู่ในสถานะ ${statusLabel} ` +
+      `ตรวจสอบความคืบหน้าได้ที่: ${window.location.origin}/track/${encodeURIComponent(ticket.trackingCode)}`;
+    const ok = await copyTextToClipboard(text);
+    showToast(
+      ok ? `คัดลอกลิงก์เช็กสถานะ ${ticket.trackingCode} แล้ว ส่งให้ลูกค้าได้เลย` : 'คัดลอกไม่สำเร็จ กรุณาลองใหม่',
+      ok ? 'success' : 'error'
+    );
+  };
+
+  const handleCopyCustomerInfo = async (job: ExtendedTicket) => {
+    const lines = [
+      `งาน: ${job.trackingCode} ${job.subject || ''}`.trim(),
+      `ลูกค้า: ${job.customerName}`,
+      `โทร: ${job.customerPhone || '-'}`,
+      `ที่อยู่: ${job.address || '-'}`,
+      `อาการ: ${job.symptom || '-'}`,
+      `นัดหมาย: ${formatThaiDate(job.preferredDate) || '-'} ${job.timeSlot || ''}`.trim(),
+    ];
+    const ok = await copyTextToClipboard(lines.join('\n'));
+    showToast(ok ? 'คัดลอกข้อมูลลูกค้าแล้ว' : 'คัดลอกไม่สำเร็จ กรุณาลองใหม่', ok ? 'success' : 'error');
+  };
+
+  const getInitialInvoiceItems = (ticket: ExtendedTicket): InvoiceItem[] => {
+    const saved = readInvoiceItems(ticket.extraDetails);
+    if (saved.length > 0) return saved;
+    return [{ name: 'ค่าบริการตรวจเช็กและค่าแรงช่าง', qty: 1, price: ticket.cost || 0 }];
+  };
+
+  const invoiceDraft: InvoiceItem[] = selectedTicket
+    ? invoiceDraftState?.ticketId === selectedTicket.id
+      ? invoiceDraftState.items
+      : getInitialInvoiceItems(selectedTicket)
+    : [];
+  const invoiceDraftTotal = sumInvoiceItems(invoiceDraft);
+
+  const updateInvoiceDraft = (items: InvoiceItem[]) => {
+    if (!selectedTicket) return;
+    setInvoiceDraftState({ ticketId: selectedTicket.id, items });
+  };
+
+  const cleanInvoiceItems = (items: InvoiceItem[]): InvoiceItem[] =>
+    items
+      .map((it) => ({
+        name: it.name.trim().slice(0, 120),
+        qty: Math.max(0, Number(it.qty) || 0),
+        price: Math.max(0, Number(it.price) || 0),
+      }))
+      .filter((it) => it.name !== '');
+
+  const handleSaveInvoiceItems = async () => {
+    if (!selectedTicket || isSavingInvoice) return;
+    const ticket = selectedTicket;
+    const items = cleanInvoiceItems(invoiceDraft);
+    if (items.length === 0) {
+      showToast('กรุณาระบุชื่อรายการอย่างน้อย 1 รายการ', 'error');
+      return;
+    }
+    // extraFields ฝั่งเซิร์ฟเวอร์จะถูกแทนที่ทั้งก้อน จึงต้องรวมของเดิมทุกครั้ง
+    const mergedExtra: Record<string, unknown> = { ...(ticket.extraDetails || {}), _invoiceItems: items };
+    if (Object.keys(mergedExtra).length > 30) {
+      showToast('ข้อมูลเพิ่มเติมของใบงานเกิน 30 ฟิลด์ บันทึกไม่ได้', 'error');
+      return;
+    }
+    if (new TextEncoder().encode(JSON.stringify(mergedExtra)).length > 10_000) {
+      showToast('รายการค่าใช้จ่ายยาวเกินไป กรุณาลดจำนวนรายการหรือย่อชื่อรายการ', 'error');
+      return;
+    }
+    if (!project.id.startsWith('proj-')) {
+      setIsSavingInvoice(true);
+      try {
+        await updateProjectTicketApi(project.id, ticket.id, { extraFields: mergedExtra });
+      } catch (err) {
+        showToast(getApiErrorMessage(err, 'บันทึกรายการค่าใช้จ่ายไม่สำเร็จ'), 'error');
+        return;
+      } finally {
+        setIsSavingInvoice(false);
+      }
+    }
+    const total = sumInvoiceItems(items);
+    const apply = (t: ExtendedTicket): ExtendedTicket =>
+      t.id === ticket.id ? { ...t, extraDetails: mergedExtra as Record<string, string>, cost: total } : t;
+    setTickets((prev) => prev.map(apply));
+    setSelectedTicket((prev) => (prev ? apply(prev) : prev));
+    setInvoiceDraftState({ ticketId: ticket.id, items });
+    showToast(`บันทึกรายการค่าใช้จ่าย ${items.length} รายการ ยอดรวม ${formatMoney(total)} บาท`, 'success');
+  };
+
+  const handleCopyReceiptSummary = async () => {
+    if (!selectedTicket) return;
+    const items = cleanInvoiceItems(invoiceDraft);
+    const lines = [
+      `สรุปค่าใช้จ่ายงานซ่อม ร้าน ${project.name}`,
+      `รหัสงาน: ${selectedTicket.trackingCode}`,
+      `ลูกค้า: ${selectedTicket.customerName}`,
+      ...items.map((it) => `- ${it.name} x${it.qty} = ${formatMoney(it.qty * it.price)} บาท`),
+      `ยอดรวมทั้งสิ้น: ${formatMoney(sumInvoiceItems(items))} บาท`,
+    ];
+    const ok = await copyTextToClipboard(lines.join('\n'));
+    showToast(ok ? 'คัดลอกสรุปใบเสร็จแล้ว วางส่งลูกค้าในแชทได้เลย' : 'คัดลอกไม่สำเร็จ กรุณาลองใหม่', ok ? 'success' : 'error');
+  };
+
+  const handlePrintInvoice = () => {
+    if (!selectedTicket) return;
+    const t = selectedTicket;
+    const items = cleanInvoiceItems(invoiceDraft);
+    const total = sumInvoiceItems(items);
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      showToast('เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปเพื่อพิมพ์ใบเสร็จ', 'error');
+      return;
+    }
+    const docDate = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
+    const rows =
+      items.length > 0
+        ? items
+            .map(
+              (it, i) =>
+                `<tr><td class="c">${i + 1}</td><td>${escapeHtml(it.name)}</td><td class="c">${escapeHtml(it.qty)}</td><td class="r">${formatMoney(it.price)}</td><td class="r">${formatMoney(it.qty * it.price)}</td></tr>`
+            )
+            .join('')
+        : '<tr><td colspan="5" class="c">ยังไม่มีรายการค่าใช้จ่าย</td></tr>';
+    printWindow.document.write(`<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8" />
+<title>ใบเสร็จ ${escapeHtml(t.trackingCode)}</title>
+<style>
+  @page { size: A4; margin: 15mm; }
+  * { box-sizing: border-box; }
+  html, body { background: #fff; color: #000; }
+  body { margin: 0; font-family: 'Sarabun', 'Noto Sans Thai', Tahoma, sans-serif; font-size: 13px; line-height: 1.55; }
+  .page { max-width: 180mm; margin: 0 auto; padding: 6mm 0; }
+  .head { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #000; padding-bottom: 8px; }
+  .shop { font-size: 20px; font-weight: bold; }
+  .doc { text-align: right; }
+  .doc-title { font-size: 16px; font-weight: bold; }
+  .grid { display: flex; gap: 12px; margin-top: 12px; }
+  .box { flex: 1; border: 1px solid #000; padding: 8px 10px; }
+  .label { font-weight: bold; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+  th, td { border: 1px solid #000; padding: 6px 8px; vertical-align: top; }
+  th { font-weight: bold; }
+  .c { text-align: center; } .r { text-align: right; }
+  .total td { font-weight: bold; font-size: 14px; }
+  .signs { display: flex; justify-content: space-between; gap: 24px; margin-top: 56px; }
+  .sign { flex: 1; text-align: center; }
+  .line { border-bottom: 1px dotted #000; height: 40px; margin-bottom: 6px; }
+</style></head>
+<body><div class="page">
+  <div class="head">
+    <div>
+      <div class="shop">${escapeHtml(project.name)}</div>
+      <div>สาขา: ${escapeHtml(project.branchName || '-')}</div>
+      <div>หมวดหมู่บริการ: ${escapeHtml(project.category || '-')}</div>
+    </div>
+    <div class="doc">
+      <div class="doc-title">ใบเสร็จรับเงิน</div>
+      <div>เลขที่อ้างอิง: ${escapeHtml(t.trackingCode)}</div>
+      <div>วันที่ออกเอกสาร: ${escapeHtml(docDate)}</div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="box">
+      <div class="label">ข้อมูลลูกค้า</div>
+      <div>ชื่อ: ${escapeHtml(t.customerName)}</div>
+      <div>โทร: ${escapeHtml(t.customerPhone || '-')}</div>
+      <div>ที่อยู่: ${escapeHtml(t.address || '-')}</div>
+    </div>
+    <div class="box">
+      <div class="label">รายละเอียดงาน</div>
+      <div>อุปกรณ์/หัวข้อ: ${escapeHtml(t.subject || '-')}</div>
+      <div>อาการ: ${escapeHtml(t.symptom || '-')}</div>
+      <div>ช่างผู้ซ่อม: ${escapeHtml(t.assignedTechName || '-')}</div>
+    </div>
+  </div>
+  <table>
+    <thead><tr><th class="c" style="width:40px">#</th><th>รายการ</th><th class="c" style="width:70px">จำนวน</th><th class="r" style="width:110px">ราคาต่อหน่วย</th><th class="r" style="width:120px">รวมเงิน</th></tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot><tr class="total"><td colspan="4" class="r">ยอดรวมทั้งสิ้น (บาท)</td><td class="r">${formatMoney(total)}</td></tr></tfoot>
+  </table>
+  <div class="signs">
+    <div class="sign"><div class="line"></div>ลูกค้า<br/>วันที่ ......../......../........</div>
+    <div class="sign"><div class="line"></div>ช่างผู้ซ่อม<br/>วันที่ ......../......../........</div>
+    <div class="sign"><div class="line"></div>ผู้รับเงิน<br/>วันที่ ......../......../........</div>
+  </div>
+</div>
+<script>window.onload = function() { window.print(); };</script>
+</body></html>`);
+    printWindow.document.close();
+  };
+
   const projectTickets = tickets.filter((t) => t.projectId === project.id);
+  const slaToday = getTodayLocalDateStr();
+  const slaOverdueCount = projectTickets.filter((t) => isTicketSlaOverdue(t, slaNowMs, slaToday)).length;
   const projectTechs = dbTechs;
 
   const handleOpenMobileSim = () => {
@@ -1017,6 +1408,7 @@ export function TicketsTab({ project }: Props) {
     const matchesTech = techFilter === 'ALL' || ticket.assignedTechName === techFilter;
     const matchesChannel = channelFilter === 'ALL' || ticket.channel === channelFilter;
     const matchesPriority = priorityFilter === 'ALL' || ticket.priority === priorityFilter;
+    const matchesSla = !slaOnly || isTicketSlaOverdue(ticket, slaNowMs, slaToday);
 
     // Date Range Logic
     let matchesDate = true;
@@ -1029,7 +1421,7 @@ export function TicketsTab({ project }: Props) {
       matchesDate = ticket.preferredDate === dateRange.start;
     }
 
-    return matchesSearch && matchesStatus && matchesTech && matchesChannel && matchesDate && matchesPriority;
+    return matchesSearch && matchesStatus && matchesTech && matchesChannel && matchesDate && matchesPriority && matchesSla;
   });
 
   // Sorting
@@ -1301,34 +1693,43 @@ export function TicketsTab({ project }: Props) {
     showToast(`สร้างใบงานใหม่สำเร็จ: ${code} และบันทึกในปฏิทินแล้ว`, 'success');
   };
 
-  // Export Excel
+  // Export Excel (CSV UTF-8 BOM) ส่งออกตามตัวกรองที่ใช้อยู่
   const handleExportExcel = () => {
-    const exportData = filteredTickets.length > 0 ? filteredTickets : projectTickets;
+    const exportData = sortedTickets;
     if (exportData.length === 0) {
-      showToast('ไม่มีข้อมูลใบงานสำหรับส่งออก', 'error');
+      showToast('ไม่มีใบงานตามตัวกรองปัจจุบันสำหรับส่งออก', 'error');
       return;
     }
 
     const headers = [
-      'รหัสใบงาน', 'สถานะ', 'ความเร่งด่วน', 'ชื่อลูกค้า', 'เบอร์โทร', 'ช่องทาง',
-      'วันนัดหมาย', 'ช่วงเวลา', 'หัวข้องาน', 'อาการ', 'สถานที่', 'ช่างผู้รับผิดชอบ', 'ยอดชำระ',
+      'รหัส', 'สถานะ', 'ค้างดำเนินการ', 'ความเร่งด่วน', 'ช่องทาง', 'ลูกค้า', 'เบอร์',
+      'อุปกรณ์', 'อาการ', 'ที่อยู่', 'วันนัด', 'ช่วงเวลา', 'ช่าง', 'ยอดค่าใช้จ่าย', 'ข้อมูลเฉพาะงาน',
     ];
+
+    // กันสูตร Excel ทำงานเอง (CSV injection) เมื่อข้อความขึ้นต้นด้วย = + @ หรือ -ตามด้วยข้อความ
+    const csvCell = (cell: unknown) => {
+      let v = String(cell ?? '');
+      if (/^[=+@\t\r]/.test(v) || /^-./.test(v)) v = `'${v}`;
+      return `"${v.replace(/"/g, '""')}"`;
+    };
 
     const rows = exportData.map((t) => [
       t.trackingCode,
       STATUS_CONFIG[t.status]?.label || t.status,
+      isTicketSlaOverdue(t, slaNowMs, slaToday) ? 'ใช่' : '',
       PRIORITY_CONFIG[t.priority || 'NORMAL'].label,
+      getChannelLabel(t.channel),
       t.customerName,
       t.customerPhone,
-      t.channel,
-      t.preferredDate,
-      t.timeSlot || '-',
       t.subject,
       t.symptom,
       t.address || '-',
+      t.preferredDate,
+      t.timeSlot || '-',
       t.assignedTechName || 'ยังไม่ระบุ',
-      t.cost ? `${t.cost} บาท` : '-',
-    ].map((cell) => `"${String(cell).replace(/"/g, '""')}"`));
+      t.cost !== undefined ? t.cost : '',
+      summarizeExtraFields(t.extraDetails),
+    ].map(csvCell));
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1341,7 +1742,7 @@ export function TicketsTab({ project }: Props) {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 
-    showToast('ดาวน์โหลดไฟล์ Excel เรียบร้อยแล้ว');
+    showToast(`ดาวน์โหลดไฟล์ Excel เรียบร้อยแล้ว (${exportData.length} ใบงาน)`);
   };
 
   // Export PDF
@@ -1665,6 +2066,18 @@ export function TicketsTab({ project }: Props) {
             </button>
             <button
               type="button"
+              onClick={() => setActiveView('kanban')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all whitespace-nowrap ${
+                activeView === 'kanban'
+                  ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-md shadow-orange-500/25'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Columns3 className="w-3.5 h-3.5" />
+              <span>บอร์ดสถานะ (Kanban)</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveView('calendar')}
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all whitespace-nowrap ${
                 activeView === 'calendar'
@@ -1747,6 +2160,26 @@ export function TicketsTab({ project }: Props) {
             <Filter className="w-3.5 h-3.5" />
             <span className="font-medium">ตัวกรอง</span>
           </div>
+
+          {/* Quick filter: งานค้าง / เกินกำหนด */}
+          <button
+            type="button"
+            onClick={() => {
+              setSlaOnly((v) => !v);
+              setCurrentPage(1);
+            }}
+            className={`h-[36px] px-3 rounded-lg text-[11px] font-semibold border flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              slaOnly
+                ? 'bg-red-500/20 text-red-200 border-red-500/60'
+                : slaOverdueCount > 0
+                ? 'bg-red-500/10 text-red-300 border-red-500/30 hover:bg-red-500/20'
+                : 'bg-[#0b0f19] text-slate-400 border-slate-700/80 hover:border-slate-600'
+            }`}
+            title="ค้างดำเนินการ: รอดำเนินการเกิน 24 ชม. หรือเลยวันนัดแล้วยังไม่ปิดงาน"
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>งานเร่งด่วน / เกินกำหนด ({slaOverdueCount})</span>
+          </button>
 
           {/* Status Filter */}
           <select
@@ -1831,6 +2264,7 @@ export function TicketsTab({ project }: Props) {
               channelFilter !== 'ALL' ? 'ช่องทาง' : '',
               dateRange.start ? 'วันที่' : '',
               priorityFilter !== 'ALL' ? 'เร่งด่วน' : '',
+              slaOnly ? 'งานค้าง' : '',
             ].filter(Boolean);
 
             if (activeFilters.length === 0) return null;
@@ -1849,6 +2283,7 @@ export function TicketsTab({ project }: Props) {
                     setChannelFilter('ALL');
                     setDateRange({ start: '', end: '' });
                     setPriorityFilter('ALL');
+                    setSlaOnly(false);
                     setCurrentPage(1);
                   }}
                   className="h-[36px] px-3 rounded-lg text-[11px] font-medium text-slate-400 hover:text-red-400 hover:bg-red-500/5 border border-transparent hover:border-red-500/20 flex items-center gap-1.5 transition-all cursor-pointer"
@@ -1982,6 +2417,7 @@ export function TicketsTab({ project }: Props) {
                   setChannelFilter('ALL');
                   setDateRange({ start: '', end: '' });
                   setPriorityFilter('ALL');
+                  setSlaOnly(false);
                   setCurrentPage(1);
                 }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 border border-orange-500/30 text-xs font-semibold cursor-pointer transition-colors mt-2"
@@ -2096,6 +2532,11 @@ export function TicketsTab({ project }: Props) {
                                 <span>{priorityCfg.label}</span>
                               </span>
                             </div>
+                            {isTicketSlaOverdue(ticket, slaNowMs, slaToday) && (
+                              <div>
+                                <SlaBadge />
+                              </div>
+                            )}
                           </td>
 
                           {/* Customer */}
@@ -2299,6 +2740,15 @@ export function TicketsTab({ project }: Props) {
                               </button>
                               <button
                                 type="button"
+                                onClick={() => handleCopyStatusLink(ticket)}
+                                className="p-2 rounded-lg text-slate-400 hover:text-sky-400 hover:bg-sky-500/10 transition-colors cursor-pointer"
+                                title="คัดลอกลิงก์เช็กสถานะส่งให้ลูกค้า"
+                                aria-label="คัดลอกลิงก์เช็กสถานะส่งให้ลูกค้า"
+                              >
+                                <Link2 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setEditingTicket({ ...ticket })}
                                 className="p-2 rounded-lg text-slate-400 hover:text-orange-400 hover:bg-orange-500/10 transition-colors cursor-pointer"
                                 title="แก้ไขใบงาน"
@@ -2408,6 +2858,100 @@ export function TicketsTab({ project }: Props) {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* VIEW: บอร์ดสถานะ (Kanban) ใช้ตัวกรองและการค้นหาเดียวกับตาราง */}
+      {activeView === 'kanban' && (
+        <div className="bg-[#0d1220]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-xl p-3 sm:p-4">
+          <div className="flex gap-3 overflow-x-auto pb-2 snap-x">
+            {KANBAN_COLUMNS.map((col) => {
+              const cfg = STATUS_CONFIG[col.status];
+              const colTickets = sortedTickets.filter((t) => t.status === col.status);
+              return (
+                <div
+                  key={col.status}
+                  className="snap-start shrink-0 w-[260px] sm:w-[280px] flex flex-col rounded-xl bg-[#070b14]/80 border border-slate-800/80 max-h-[72vh]"
+                >
+                  <div className="px-3 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span style={{ backgroundColor: cfg.dotColor }} className="w-2 h-2 rounded-full shrink-0" />
+                      <span className="text-xs font-bold text-slate-100 truncate">{cfg.label}</span>
+                      <span className="text-[9px] font-mono text-slate-500 truncate">{col.backend}</span>
+                    </div>
+                    <span className="text-[11px] font-bold text-slate-200 bg-slate-800 px-2 py-0.5 rounded-full shrink-0">
+                      {colTickets.length}
+                    </span>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-2 space-y-2">
+                    {colTickets.length === 0 ? (
+                      <div className="py-8 text-center text-[11px] text-slate-600">ไม่มีใบงาน</div>
+                    ) : (
+                      colTickets.map((ticket) => {
+                        const overdue = isTicketSlaOverdue(ticket, slaNowMs, slaToday);
+                        const quick = KANBAN_NEXT[ticket.status];
+                        const detail = [ticket.subject, ticket.symptom]
+                          .filter((v) => v && v !== '-')
+                          .join(' · ');
+                        const openDetail = () => {
+                          setSelectedTicket(ticket);
+                          setDetailTab('info');
+                        };
+                        return (
+                          <div
+                            key={ticket.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={openDetail}
+                            onKeyDown={(e) => {
+                              if (e.target !== e.currentTarget) return;
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                openDetail();
+                              }
+                            }}
+                            className={`p-3 rounded-xl bg-[#0d1220] border space-y-2 cursor-pointer transition-colors hover:border-orange-500/50 focus:outline-none focus:ring-1 focus:ring-orange-500/40 ${
+                              overdue ? 'border-red-500/50' : 'border-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[11px] font-bold text-orange-400 truncate">
+                                {ticket.trackingCode}
+                              </span>
+                              {overdue && <SlaBadge />}
+                            </div>
+                            <div className="text-xs font-semibold text-white truncate">{ticket.customerName}</div>
+                            <div className="text-[11px] text-slate-400 line-clamp-2">
+                              {detail || <span className="italic text-slate-600">ไม่ได้ระบุอุปกรณ์/อาการ</span>}
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <ChannelPill channel={ticket.channel} />
+                              <span className="text-[10px] text-slate-400 truncate inline-flex items-center gap-1 min-w-0">
+                                <Wrench className="w-3 h-3 text-slate-500 shrink-0" />
+                                <span className="truncate">{ticket.assignedTechName || 'ยังไม่มีช่าง'}</span>
+                              </span>
+                            </div>
+                            {quick && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleChangeStatus(ticket.id, quick.next);
+                                }}
+                                className={`w-full py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${quick.className}`}
+                              >
+                                {quick.label}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -3060,6 +3604,7 @@ export function TicketsTab({ project }: Props) {
                       setChannelFilter('ALL');
                       setDateRange({ start: '', end: '' });
                       setPriorityFilter('ALL');
+                      setSlaOnly(false);
                       setCurrentPage(1);
                     }}
                     className="px-3 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
@@ -3920,6 +4465,16 @@ export function TicketsTab({ project }: Props) {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => handleCopyStatusLink(selectedTicket)}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="คัดลอกลิงก์เช็กสถานะส่งให้ลูกค้า"
+                >
+                  <Link2 className="w-3.5 h-3.5 text-sky-400" />
+                  <span className="hidden sm:inline">คัดลอกลิงก์เช็กสถานะส่งให้ลูกค้า</span>
+                  <span className="sm:hidden">ลิงก์สถานะ</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setEditingTicket({ ...selectedTicket })}
                   className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
@@ -4426,7 +4981,7 @@ export function TicketsTab({ project }: Props) {
                         เลขที่: {selectedTicket.invoiceNumber || `INV-${selectedTicket.trackingCode}`}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        วันที่: {formatThaiDate(selectedTicket.preferredDate || getTodayLocalDateStr())}
+                        วันที่: {formatThaiDate(getTodayLocalDateStr())}
                       </div>
                     </div>
                   </div>
@@ -4447,67 +5002,117 @@ export function TicketsTab({ project }: Props) {
                     </div>
                   </div>
 
-                  {/* Items Table */}
+                  {/* Items Table (แก้ไขได้) */}
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b-2 border-slate-200 text-slate-500 text-left font-bold">
-                        <th className="py-2 w-8">#</th>
+                        <th className="py-2 w-6">#</th>
                         <th className="py-2">รายการบริการและอะไหล่</th>
                         <th className="py-2 text-center w-16">จำนวน</th>
                         <th className="py-2 text-right w-24">หน่วยละ</th>
                         <th className="py-2 text-right w-24">รวมเงิน</th>
+                        <th className="py-2 w-8" />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      <tr>
-                        <td className="py-2.5 text-slate-400">1</td>
-                        <td className="py-2.5 font-medium text-slate-800">
-                          ค่าบริการตรวจเช็คและค่าแรงช่างมาตรฐาน
-                          <div className="text-[10px] text-slate-400">{selectedTicket.symptom}</div>
-                        </td>
-                        <td className="py-2.5 text-center text-slate-600">1 งาน</td>
-                        <td className="py-2.5 text-right text-slate-600">500.00</td>
-                        <td className="py-2.5 text-right font-medium text-slate-800">500.00</td>
-                      </tr>
-                      <tr>
-                        <td className="py-2.5 text-slate-400">2</td>
-                        <td className="py-2.5 font-medium text-slate-800">
-                          ค่าอะไหล่ทดแทน / น้ำยา / สารบำรุงรักษา
-                          <div className="text-[10px] text-slate-400">
-                            ให้บริการโดย {project.name} ({project.branchName})
-                          </div>
-                        </td>
-                        <td className="py-2.5 text-center text-slate-600">1 ชุด</td>
-                        <td className="py-2.5 text-right text-slate-600">
-                          {((selectedTicket.cost || 1200) - 500).toFixed(2)}
-                        </td>
-                        <td className="py-2.5 text-right font-medium text-slate-800">
-                          {((selectedTicket.cost || 1200) - 500).toFixed(2)}
-                        </td>
-                      </tr>
+                      {invoiceDraft.map((item, idx) => (
+                        <tr key={idx}>
+                          <td className="py-2 text-slate-400 align-middle">{idx + 1}</td>
+                          <td className="py-2 pr-2">
+                            <input
+                              type="text"
+                              value={item.name}
+                              maxLength={120}
+                              placeholder="เช่น ค่าแรงช่าง / ค่าอะไหล่"
+                              aria-label={`ชื่อรายการที่ ${idx + 1}`}
+                              onChange={(e) =>
+                                updateInvoiceDraft(
+                                  invoiceDraft.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it))
+                                )
+                              }
+                              className="w-full px-2 py-1.5 rounded-md border border-slate-300 bg-white text-slate-900 focus:border-orange-500 focus:outline-none"
+                            />
+                          </td>
+                          <td className="py-2 px-1">
+                            <input
+                              type="number"
+                              min={0}
+                              step="1"
+                              value={item.qty}
+                              aria-label={`จำนวนรายการที่ ${idx + 1}`}
+                              onChange={(e) =>
+                                updateInvoiceDraft(
+                                  invoiceDraft.map((it, i) =>
+                                    i === idx ? { ...it, qty: Math.max(0, Number(e.target.value) || 0) } : it
+                                  )
+                                )
+                              }
+                              className="w-full px-1.5 py-1.5 rounded-md border border-slate-300 bg-white text-slate-900 text-center focus:border-orange-500 focus:outline-none"
+                            />
+                          </td>
+                          <td className="py-2 px-1">
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={item.price}
+                              aria-label={`ราคาต่อหน่วยรายการที่ ${idx + 1}`}
+                              onChange={(e) =>
+                                updateInvoiceDraft(
+                                  invoiceDraft.map((it, i) =>
+                                    i === idx ? { ...it, price: Math.max(0, Number(e.target.value) || 0) } : it
+                                  )
+                                )
+                              }
+                              className="w-full px-1.5 py-1.5 rounded-md border border-slate-300 bg-white text-slate-900 text-right focus:border-orange-500 focus:outline-none"
+                            />
+                          </td>
+                          <td className="py-2 text-right font-medium text-slate-800 align-middle font-mono">
+                            {formatMoney((Number(item.qty) || 0) * (Number(item.price) || 0))}
+                          </td>
+                          <td className="py-2 text-right align-middle">
+                            <button
+                              type="button"
+                              onClick={() => updateInvoiceDraft(invoiceDraft.filter((_, i) => i !== idx))}
+                              className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                              title="ลบรายการนี้"
+                              aria-label={`ลบรายการที่ ${idx + 1}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {invoiceDraft.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-4 text-center text-slate-400">
+                            ยังไม่มีรายการ กด "เพิ่มรายการ" เพื่อเริ่มกรอกค่าใช้จ่าย
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (invoiceDraft.length >= 20) {
+                        showToast('เพิ่มได้สูงสุด 20 รายการต่อใบงาน', 'error');
+                        return;
+                      }
+                      updateInvoiceDraft([...invoiceDraft, { name: '', qty: 1, price: 0 }]);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-orange-400 text-orange-600 hover:bg-orange-50 text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>เพิ่มรายการ</span>
+                  </button>
 
-                  {/* Price Calculations */}
+                  {/* ยอดรวม */}
                   <div className="flex justify-end pt-2 border-t border-slate-200">
                     <div className="w-64 space-y-1.5 text-xs text-right">
-                      <div className="flex justify-between text-slate-600">
-                        <span>ยอดรวมก่อนภาษี (Subtotal):</span>
-                        <span className="font-mono">
-                          {(((selectedTicket.cost || 1200) * 100) / 107).toFixed(2)} ฿
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>ภาษีมูลค่าเพิ่ม (VAT 7%):</span>
-                        <span className="font-mono">
-                          {((selectedTicket.cost || 1200) - ((selectedTicket.cost || 1200) * 100) / 107).toFixed(2)} ฿
-                        </span>
-                      </div>
                       <div className="flex justify-between font-bold text-base text-slate-900 border-t-2 border-slate-900 pt-1.5">
-                        <span>ยอดสุทธิทั้งสิ้น (Total):</span>
-                        <span className="text-orange-600 font-mono">
-                          {(selectedTicket.cost || 1200).toLocaleString('th-TH', { minimumFractionDigits: 2 })} ฿
-                        </span>
+                        <span>ยอดรวมทั้งสิ้น:</span>
+                        <span className="text-orange-600 font-mono">{formatMoney(invoiceDraftTotal)} ฿</span>
                       </div>
                     </div>
                   </div>
@@ -4517,21 +5122,28 @@ export function TicketsTab({ project }: Props) {
                 <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      showToast(`ส่งใบเสนอราคา/ใบเสร็จ ${selectedTicket.invoiceNumber || 'INV-' + selectedTicket.trackingCode} ให้ลูกค้าทาง LINE OA สำเร็จ!`, 'success');
-                    }}
+                    onClick={handleCopyReceiptSummary}
                     className="px-4 py-2 rounded-xl bg-[#0b0f19] border border-slate-700 text-slate-200 hover:text-white hover:bg-slate-800 font-medium flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Send className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>ส่งใบเสร็จให้ลูกค้า (LINE OA)</span>
+                    <ClipboardCopy className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>คัดลอกสรุปใบเสร็จ</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => window.print()}
+                    onClick={handleSaveInvoiceItems}
+                    disabled={isSavingInvoice}
+                    className="px-4 py-2 rounded-xl bg-[#0b0f19] border border-orange-500/50 text-orange-300 hover:bg-orange-500/10 font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSavingInvoice ? 'กำลังบันทึก...' : 'บันทึกรายการค่าใช้จ่ายลงใบงาน'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintInvoice}
                     className="px-5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold flex items-center gap-1.5 shadow-sm cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    <span>พิมพ์ใบเสร็จ / ดาวน์โหลด PDF</span>
+                    <span>พิมพ์ใบเสร็จ / บันทึก PDF (A4)</span>
                   </button>
                 </div>
               </div>
@@ -4931,22 +5543,73 @@ export function TicketsTab({ project }: Props) {
 
               {/* Jobs Content for this Tech */}
               <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-white text-xs">คิวงานที่ได้รับมอบหมาย</span>
-                  <span className="text-[10px] text-slate-400 font-mono">
-                    {projectTickets.filter((t) => t.assignedTechName === mobileSimTechName).length} งาน
-                  </span>
+                {/* แท็บคิวงาน / ประวัติ + ค้นหา */}
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0b0f19] border border-slate-800">
+                  {(
+                    [
+                      { id: 'queue', label: 'คิวงานรอดำเนินการ' },
+                      { id: 'history', label: 'ประวัติงานที่ปิดแล้ว' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setMobileSimTab(tab.id)}
+                      className={`py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        mobileSimTab === tab.id ? 'bg-orange-500 text-white' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={mobileSimSearch}
+                    onChange={(e) => setMobileSimSearch(e.target.value)}
+                    placeholder="ค้นหารหัสงาน หรือชื่อลูกค้า"
+                    aria-label="ค้นหางานในพอร์ทัลช่าง"
+                    className="w-full pl-8 pr-2 py-2 rounded-xl bg-[#0b0f19] border border-slate-800 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+                  />
                 </div>
 
-                {projectTickets.filter((t) => t.assignedTechName === mobileSimTechName).length === 0 ? (
+                {(() => {
+                  const q = mobileSimSearch.trim().toLowerCase();
+                  const mobileJobs = projectTickets
+                    .filter((t) => t.assignedTechName === mobileSimTechName)
+                    .filter((t) => {
+                      const closed = t.status === 'COMPLETED' || t.status === 'CANCELLED';
+                      return mobileSimTab === 'history' ? closed : !closed;
+                    })
+                    .filter(
+                      (t) =>
+                        q === '' ||
+                        t.trackingCode.toLowerCase().includes(q) ||
+                        t.customerName.toLowerCase().includes(q)
+                    );
+                  return (
+                    <>
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-white text-xs">
+                    {mobileSimTab === 'history' ? 'งานที่ปิดแล้ว' : 'คิวงานที่ได้รับมอบหมาย'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">{mobileJobs.length} งาน</span>
+                </div>
+
+                {mobileJobs.length === 0 ? (
                   <div className="p-6 text-center text-slate-500 bg-[#0f172a] rounded-2xl border border-slate-800">
                     <CheckCircle2 className="w-8 h-8 mx-auto text-slate-600 mb-2" />
-                    <p className="text-xs font-semibold text-slate-400">ไม่มีคิวงานค้าง</p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">ช่างเคลียร์งานทั้งหมดเรียบร้อยแล้ว</p>
+                    <p className="text-xs font-semibold text-slate-400">
+                      {q ? 'ไม่พบงานที่ค้นหา' : mobileSimTab === 'history' ? 'ยังไม่มีงานที่ปิดแล้ว' : 'ไม่มีคิวงานค้าง'}
+                    </p>
+                    {!q && mobileSimTab === 'queue' && (
+                      <p className="text-[10px] text-slate-500 mt-0.5">ช่างเคลียร์งานทั้งหมดเรียบร้อยแล้ว</p>
+                    )}
                   </div>
                 ) : (
-                  projectTickets
-                    .filter((t) => t.assignedTechName === mobileSimTechName)
+                  mobileJobs
                     .map((job) => (
                       <div
                         key={job.id}
@@ -4982,24 +5645,87 @@ export function TicketsTab({ project }: Props) {
                           </div>
                         </div>
 
+                        {/* สถานที่ให้บริการ */}
+                        {isWalkInTicket(job) ? (
+                          <div className="px-2 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-300 text-[11px] font-semibold flex items-center gap-1.5">
+                            <Store className="w-3.5 h-3.5 shrink-0" />
+                            <span>ลูกค้านำเครื่องมาส่งหน้าร้าน</span>
+                          </div>
+                        ) : (
+                          <div className="px-2 py-1.5 rounded-xl bg-orange-500/10 border border-orange-500/30 text-orange-300 text-[11px] font-semibold space-y-0.5">
+                            <div className="flex items-center gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              <span>เข้าบริการนอกสถานที่</span>
+                            </div>
+                            {job.address && job.address.trim() !== '' && job.address !== '-' && (
+                              <div className="text-[10px] font-normal text-slate-300 line-clamp-2 pl-5">{job.address}</div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* รูปอาการจากลูกค้า */}
+                        {job.imageUrls && job.imageUrls.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                              <Camera className="w-3 h-3" />
+                              <span>รูปอาการจากลูกค้า ({job.imageUrls.length})</span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {job.imageUrls.slice(0, 6).map((url, i) => (
+                                <a
+                                  key={`${job.id}-img-${i}`}
+                                  href={url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="block aspect-square rounded-lg overflow-hidden border border-slate-800 bg-[#0b0f19]"
+                                >
+                                  <img
+                                    src={url}
+                                    alt={`รูปอาการ ${i + 1} ของ ${job.trackingCode}`}
+                                    loading="lazy"
+                                    className="w-full h-full object-cover"
+                                  />
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
                         {/* Action Buttons for Mobile Tech */}
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          <a
-                            href={`tel:${job.customerPhone}`}
-                            className="py-1.5 px-2 rounded-xl bg-[#0b0f19] border border-slate-700 hover:bg-slate-800 text-slate-200 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors"
-                          >
-                            <Phone className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>โทรหาลูกค้า</span>
-                          </a>
-                          <a
-                            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.address || job.customerName)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="py-1.5 px-2 rounded-xl bg-[#0b0f19] border border-slate-700 hover:bg-slate-800 text-slate-200 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors"
-                          >
-                            <Navigation className="w-3.5 h-3.5 text-blue-400" />
-                            <span>นำทาง Maps</span>
-                          </a>
+                        <div className={`grid gap-2 pt-1 ${isWalkInTicket(job) ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                          {isCallablePhone(job.customerPhone) ? (
+                            <a
+                              href={`tel:${job.customerPhone.replace(/[\s-]/g, '')}`}
+                              className="py-1.5 px-2 rounded-xl bg-[#0b0f19] border border-slate-700 hover:bg-slate-800 text-slate-200 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors"
+                            >
+                              <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                              <span>โทรหาลูกค้า</span>
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsMobileSimModalOpen(false);
+                                setSelectedTicket(job);
+                                setDetailTab('chat');
+                              }}
+                              className="py-1.5 px-2 rounded-xl bg-[#0b0f19] border border-slate-700 hover:bg-slate-800 text-slate-200 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                              title="ลูกค้าไม่ได้ให้เบอร์ที่โทรได้ เปิดแชทของใบงานนี้แทน"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5 text-sky-400" />
+                              <span>ติดต่อผ่านแชทแอดมิน</span>
+                            </button>
+                          )}
+                          {!isWalkInTicket(job) && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyCustomerInfo(job)}
+                              className="py-1.5 px-2 rounded-xl bg-[#0b0f19] border border-slate-700 hover:bg-slate-800 text-slate-200 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <ClipboardCopy className="w-3.5 h-3.5 text-orange-400" />
+                              <span>คัดลอกข้อมูลลูกค้า</span>
+                            </button>
+                          )}
                         </div>
 
                         {/* Status Change CTA in Mobile */}
@@ -5067,6 +5793,9 @@ export function TicketsTab({ project }: Props) {
                       </div>
                     ))
                 )}
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Mobile Bottom Navigation */}
