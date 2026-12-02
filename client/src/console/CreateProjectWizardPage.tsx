@@ -536,7 +536,11 @@ export function CreateProjectWizardPage() {
                     value={botnoiBotId}
                     onChange={(e) => {
                       const raw=e.target.value;
-                      const match=raw.match(/[?&](?:botnoiBotId|botId|chatbotId|id)=([A-Za-z0-9_-]+)/i)||raw.match(/(?:bot|chatbot)[\/_-]([A-Za-z0-9_-]{6,})/i);
+                      // ตัดรหัสเฉพาะตอนวางลิงก์เว็บ ถ้าพิมพ์รหัสเอง (เช่น bot_abc123) ให้คงไว้ตามที่พิมพ์
+                      const isUrl=/:\/\/|botnoi\./i.test(raw);
+                      const match=isUrl
+                        ? raw.match(/[?&](?:botnoiBotId|botId|chatbotId|id)=([A-Za-z0-9_-]+)/i)||raw.match(/\/(?:bot|chatbot)\/([A-Za-z0-9_-]+)/i)
+                        : null;
                       setBotnoiBotId(match?match[1]:raw);
                       if(raw.trim()||voiceAgentId.trim())setBotConnectionError('');
                     }}

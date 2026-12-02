@@ -346,12 +346,18 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
         } catch {
           // ignore storage errors
         }
-        setCounts((prev) => ({ ...prev, tickets: prev.tickets + 1 }));
+        // 201 = สร้างใบงานใหม่จริง / 200 = หลังบ้านกันยิงซ้ำภายใน 2 นาที แล้วคืนใบงานเดิม
+        const isNewTicket = response.status === 201;
+        if (isNewTicket) {
+          setCounts((prev) => ({ ...prev, tickets: prev.tickets + 1 }));
+        }
         setWebhookResult({
           ok: true,
           status: response.status,
           trackingCode: payload.trackingCode || payload.data?.trackingCode,
-          message: payload.message || 'ยิงเข้าท่อ Webhook และเปิดใบงานลงฐานข้อมูลจริงสำเร็จ!',
+          message: isNewTicket
+            ? payload.message || 'ยิงเข้าท่อ Webhook และเปิดใบงานลงฐานข้อมูลจริงสำเร็จ!'
+            : 'เป็นใบงานเดิม (ระบบกันยิงซ้ำภายใน 2 นาที) ไม่ได้สร้างใบงานใหม่',
           parsed: {
             brand: payload.data?.brand,
             symptom: payload.data?.symptom,
