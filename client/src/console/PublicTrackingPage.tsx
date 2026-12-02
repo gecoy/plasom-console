@@ -45,7 +45,7 @@ const trackingSteps: { status: Exclude<TicketStatus, 'CANCELLED'>; label: string
 const demoTicket: PublicTrackingTicket = {
   trackingCode: 'CC-20261201-DEMO',
   status: 'IN_PROGRESS',
-  service: 'AIR_CONDITIONER',
+  service: 'REPAIR',
   brand: 'Daikin',
   symptom: 'เครื่องปรับอากาศไม่เย็นและมีน้ำหยด',
   preferredDate: new Date().toISOString(),
@@ -57,13 +57,21 @@ const demoTicket: PublicTrackingTicket = {
   hasReview: false,
 };
 
+// วันนัดหมายเป็นวันที่อย่างเดียว (ไม่มีเวลา) จึงแสดงแค่วัน เดือน ปี พ.ศ.
 function formatThaiDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'ไม่ระบุ';
-  return new Intl.DateTimeFormat('th-TH', {
-    dateStyle: 'long',
-    timeStyle: 'short',
-  }).format(date);
+  return new Intl.DateTimeFormat('th-TH', { dateStyle: 'long' }).format(date);
+}
+
+const SERVICE_LABELS: Record<string, string> = {
+  CLEANING: 'ล้าง / ทำความสะอาด',
+  REPAIR: 'ซ่อม',
+  INSTALLATION: 'ติดตั้ง / ย้าย',
+};
+
+function getServiceLabel(service: string): string {
+  return SERVICE_LABELS[service] || service.split('_').join(' ');
 }
 
 export function PublicTrackingPage() {
@@ -306,7 +314,7 @@ export function PublicTrackingPage() {
                   <div>
                     <dt className="text-xs text-slate-500">อุปกรณ์และบริการ</dt>
                     <dd className="mt-1 text-sm text-slate-200">
-                      {ticket.brand} · {ticket.service.split('_').join(' ')}
+                      {ticket.brand} · {getServiceLabel(ticket.service)}
                     </dd>
                     <dd className="mt-1 text-sm leading-relaxed text-slate-400">{ticket.symptom}</dd>
                   </div>

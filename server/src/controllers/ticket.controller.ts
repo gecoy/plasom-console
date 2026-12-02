@@ -248,7 +248,10 @@ export async function getPublicTicketTracking(
       return;
     }
 
-    const customerName = Array.from(ticket.customerName).slice(0, 3).join("");
+    // เซ็นเซอร์ชื่อ: แสดงไม่เกิน 3 ตัวแรก และต้องซ่อนอย่างน้อย 1 ตัว (ชื่อสั้นจะไม่โชว์ครบทั้งชื่อ)
+    const nameChars = Array.from(ticket.customerName.trim());
+    const visibleCount = Math.max(1, Math.min(3, nameChars.length - 1));
+    const customerName = nameChars.slice(0, visibleCount).join("");
     res.json({
       success: true,
       data: {

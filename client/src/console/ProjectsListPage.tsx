@@ -190,6 +190,16 @@ export function ProjectsListPage() {
     }
   }, [pinnedStorageKey]);
 
+  // กด Esc ปิดคู่มือได้ทันที ไม่ต้องคลิกในกล่องก่อน
+  useEffect(() => {
+    if (!isGuideOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsGuideOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isGuideOpen]);
+
   const togglePinnedProject = (projectId: string) => {
     if (!pinnedStorageKey) return;
     const nextPins = pinnedProjectIds.includes(projectId)

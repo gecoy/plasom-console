@@ -266,6 +266,42 @@ test("getPublicTicketTracking: คืนเฉพาะข้อมูลที�
   }
 });
 
+test("getPublicTicketTracking: ชื่อสั้นต้องซ่อนอย่างน้อย 1 ตัวอักษร", async () => {
+  const cases: [string, string][] = [
+    ["บี", "บ***"],
+    ["ต้น", "ต้***"],
+    ["สมชาย", "สมช***"],
+  ];
+  for (const [fullName, expected] of cases) {
+    const restore = stubPrisma({
+      ticket: {
+        findUnique: async () => ({
+          trackingCode: "CC-20241103-A1B2",
+          status: "SUBMITTED",
+          service: "REPAIR",
+          brand: "-",
+          symptom: "-",
+          preferredDate: new Date("2026-12-01T00:00:00Z"),
+          createdAt: new Date("2026-11-30T10:00:00Z"),
+          updatedAt: new Date("2026-11-30T10:00:00Z"),
+          customerName: fullName,
+          project: null,
+          technician: null,
+          review: null,
+        }),
+      },
+    });
+    try {
+      const res = mockRes();
+      await getPublicTicketTracking({ params: { code: "CC-20241103-A1B2" } } as any, res, (() => {}) as any);
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.data.customerName, expected, `ชื่อ ${fullName}`);
+    } finally {
+      restore();
+    }
+  }
+});
+
 test("getMessages & createCustomerMessage: ตรวจสอบ Tracking Code Format ก่อน", async () => {
   const resMsg = mockRes();
   await getMessages({ params: { code: "BAD-FORMAT" } } as any, resMsg, (() => {}) as any);
