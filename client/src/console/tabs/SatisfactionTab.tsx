@@ -57,6 +57,20 @@ interface TechCsatSummaryRow {
   urgentCount: number;
 }
 
+// API ใบงานแบ่งหน้า (สูงสุด 100 ใบ/หน้า) ต้องดึงต่อกันจนครบ ไม่งั้นรีวิวของงานเก่าจะจับคู่ช่างไม่เจอ
+async function fetchAllProjectTickets(projectId: string): Promise<any[]> {
+  const all: any[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const res = await api.get(`/projects/${projectId}/tickets`, { params: { page, limit: 100 } });
+    const payload = res.data?.data;
+    const list: any[] = Array.isArray(payload) ? payload : Array.isArray(payload?.tickets) ? payload.tickets : [];
+    all.push(...list);
+    const total = Number(res.data?.total);
+    if (list.length < 100 || (Number.isFinite(total) && all.length >= total)) break;
+  }
+  return all;
+}
+
 function buildReviewReplyTemplate(rv: SatisfactionItem, storeName: string): string {
   const score = clampRating(rv.rating);
   const cleanCustomer = (rv.customerName || 'ลูกค้า').trim();
@@ -182,7 +196,7 @@ function SatisfactionTabContent({ project }: Props) {
       try {
         const [reviewsRes, ticketsRes] = await Promise.allSettled([
           fetchProjectReviewsApi(project.id),
-          api.get(`/projects/${project.id}/tickets`, { params: { limit: 100 } }),
+          fetchAllProjectTickets(project.id),
         ]);
         if (myRequest !== requestId.current) return;
 
@@ -194,13 +208,7 @@ function SatisfactionTabContent({ project }: Props) {
         }
 
         if (ticketsRes.status === 'fulfilled') {
-          const payload = ticketsRes.value.data?.data;
-          const fetchedTickets = Array.isArray(payload)
-            ? payload
-            : Array.isArray(payload?.tickets)
-              ? payload.tickets
-              : [];
-          setTicketRows(fetchedTickets);
+          setTicketRows(ticketsRes.value);
         }
       } finally {
         if (myRequest === requestId.current) {
