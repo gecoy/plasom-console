@@ -481,7 +481,7 @@ export function TechniciansTab({ project }: Props) {
       try { rows = await fetchAllProjectTickets(project.id); setProjectTickets(rows); } catch { /* use cache */ }
       const jobs = rows.filter((t:any) => (t.technicianId===tech.id || t.technician?.id===tech.id || t.assignedTechnicianId===tech.id || t.assignedTo?.id===tech.id || t.technicianName===tech.name) && !['COMPLETED','CANCELLED','CANCELED','DONE','CLOSED'].includes(String(t.status||'').toUpperCase()));
       const date = new Intl.DateTimeFormat('th-TH-u-ca-buddhist',{dateStyle:'long'}).format(new Date());
-      const content = 'สรุปงาน '+tech.name+' • '+date+'\n\n'+(jobs.length ? jobs.map((t:any)=>[
+      const content = 'สรุปงาน '+tech.name+' • '+date+'\nจำนวนงานที่รับผิดชอบ: '+jobs.length+' งาน\n\n'+(jobs.length ? jobs.map((t:any)=>[
         'ใบงาน: '+(t.trackingCode||t.ticketCode||(String(t.id||'').startsWith('CC-')?t.id:'CC-'+String(t.id||'').slice(-8).toUpperCase())),
         'ลูกค้า: '+(t.customerName||t.customer?.name||'-'),
         'อุปกรณ์: '+(t.brand||t.equipment||t.subject||'-'),
