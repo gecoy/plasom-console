@@ -35,7 +35,7 @@ export function extractBotnoiBotId(raw?: string | null): string {
   const match =
     trimmed.match(/(?:home\/|bot[_-]?id=)([a-f0-9]{24})/i) ||
     trimmed.match(/\b([a-f0-9]{24})\b/i);
-  return match ? match[1] : trimmed;
+  return match?.at(1) ?? trimmed;
 }
 
 function getProviderCipherKey(): Buffer | null {
@@ -156,7 +156,7 @@ export function buildReviewRequestMessage(trackingCode: string): BotnoiOutgoingM
   return {
     type: "quick_reply",
     text: `งานซ่อมรหัส ${trackingCode} เสร็จเรียบร้อยแล้วครับ 🙏\nรบกวนให้คะแนนความพึงพอใจกับบริการครั้งนี้ด้วยครับ`,
-    quick_reply_choices: [1, 2, 3, 4, 5].map((star) => ({
+    quick_reply_choices: Array.from({ length: 5 }, (_, idx) => 5 - idx).map((star) => ({
       type: "postback" as const,
       label: `${"⭐".repeat(star)} ${star}`,
       data: `${REVIEW_POSTBACK_PREFIX}:${trackingCode}:${star}`,

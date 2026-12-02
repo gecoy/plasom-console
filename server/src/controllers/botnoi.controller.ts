@@ -156,11 +156,12 @@ export function parseReviewSkip(data: string | null | undefined): string | null 
 export function parseTypedRating(text: string): number | null {
   const t = text.trim();
   const numeric = t.match(/^([1-5])\s*(ดาว|คะแนน|⭐)?$/);
-  if (numeric) return Number(numeric);
+  if (numeric) return Number(numeric.at(1));
   const stars = t.match(/^(⭐|★){1,5}$/u);
   if (stars) return Array.from(t).length;
   return null;
 }
+
 
 function messageText(m: BotnoiMessageObject): string {
   if (m.type === "text" && m.text) return m.text;

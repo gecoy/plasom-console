@@ -74,3 +74,13 @@ export function formatClock(date: Date): string {
   const mm = String(date.getMinutes()).padStart(2, '0');
   return `${hh}:${mm}`;
 }
+
+/** คืนโดเมนฝั่ง API โดยตรงสำหรับสร้างลิงก์ Webhook และ Event Subscribe URL ให้ Botnoi ยิงเข้าโดยไม่ติด Proxy */
+export function getDirectApiOrigin(): string {
+  if (typeof window === 'undefined') return 'https://plasom-console-api.vercel.app';
+  const host = window.location.hostname;
+  if (host === 'localhost' || host === '127.0.0.1') {
+    return window.location.origin;
+  }
+  return 'https://plasom-console-api.vercel.app';
+}

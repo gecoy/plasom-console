@@ -5,6 +5,7 @@ import { type BotFeatures, saveNewProject } from './mockConsoleData';
 import { useAuth } from '../context/AuthContext';
 import { createProjectApi } from './consoleApi';
 import { BotnoiBotPicker } from './BotnoiBotPicker';
+import { getDirectApiOrigin } from './tabs/tabUtils';
 
 const CATEGORY_PRESETS: Record<string, string[]> = {
   'งานแอร์และเครื่องทำความเย็น': ['ยี่ห้อแอร์', 'ขนาด BTU', 'อาการเสีย', 'ที่อยู่หน้างาน', 'วันนัดหมาย'],
@@ -23,7 +24,6 @@ const API_BODY_TEMPLATE = JSON.stringify(
   null,
   2
 );
-
 
 function buildStoreSystemPrompt(params: {
   storeName: string;
@@ -235,9 +235,9 @@ export function CreateProjectWizardPage() {
       saveNewProject(project, user?.id);
       if (webhookSecret) sessionStorage.setItem(`plasom_webhook_secret_${project.id}`, webhookSecret);
 
-      const fullWebhookUrl = webhookUrl.startsWith('http')
+      const fullWebhookUrl = webhookUrl?.startsWith('http')
         ? webhookUrl
-        : `${window.location.origin}${webhookUrl}`;
+        : `${getDirectApiOrigin()}${webhookUrl || `/api/webhooks/${project.id}`}`;
 
       setCreatedResult({
         projectId: project.id,
@@ -536,14 +536,14 @@ export function CreateProjectWizardPage() {
                     type="text"
                     value={botnoiBotId}
                     onChange={(e) => {
-                      const raw=e.target.value;
+                      const raw = e.target.value;
                       // ตัดรหัสเฉพาะตอนวางลิงก์เว็บ ถ้าพิมพ์รหัสเอง (เช่น bot_abc123) ให้คงไว้ตามที่พิมพ์
-                      const isUrl=/:\/\/|botnoi\./i.test(raw);
-                      const match=isUrl
-                        ? raw.match(/[?&](?:botnoiBotId|botId|chatbotId|id)=([A-Za-z0-9_-]+)/i)||raw.match(/\/(?:bot|chatbot)\/([A-Za-z0-9_-]+)/i)
+                      const isUrl = /:\/\/|botnoi\./i.test(raw);
+                      const match = isUrl
+                        ? raw.match(/[?&](?:botnoiBotId|botId|chatbotId|id)=([A-Za-z0-9_-]+)/i) || raw.match(/\/(?:bot|chatbot)\/([A-Za-z0-9_-]+)/i)
                         : null;
-                      setBotnoiBotId(match?match[1]:raw);
-                      if(raw.trim()||voiceAgentId.trim())setBotConnectionError('');
+                      setBotnoiBotId(match ? match[1] : raw);
+                      if (raw.trim() || voiceAgentId.trim()) setBotConnectionError('');
                     }}
                     placeholder="[ใส่รหัส Chatbot ID หรือ URL]"
                     className="w-full px-3 py-2 rounded-lg bg-[#111827] border border-slate-700 text-sm text-slate-100"
@@ -662,7 +662,7 @@ export function CreateProjectWizardPage() {
                   <div>
                     <span className="font-semibold text-slate-300">รูปแบบ Webhook ประจำร้าน: </span>
                     <span className="text-orange-400 font-mono text-xs">
-                      {window.location.origin}/api/webhooks/[projectId]
+                      {getDirectApiOrigin()}/api/webhooks/[projectId]
                     </span>
                   </div>
                 </div>
@@ -781,13 +781,14 @@ export function CreateProjectWizardPage() {
                   <p className="text-sm font-semibold text-amber-200">สำคัญ: Webhook Secret แสดงเพียงครั้งเดียวเพื่อความปลอดภัย</p>
                   <p className="text-xs text-amber-100/80">Secret ใช้ยืนยันคำขอจาก Botnoi กรุณาเก็บไว้ในที่ปลอดภัย</p>
                   <div className="flex flex-wrap gap-2">
-                    <button type='button' onClick={() => handleCopy(createdResult.webhookSecret, 'secret')} className='px-3 py-2 rounded-lg bg-slate-800 text-xs text-white'>คัดลอก Secret</button>
+                    <button type="button" onClick={() => handleCopy(createdResult.webhookSecret, 'secret')} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-white">คัดลอก Secret</button>
                     <button type="button" onClick={() => { const content = ["ร้าน: "+name,"สาขา: "+branchName,"Project ID: "+createdResult.projectId,"Chatbot ID: "+botnoiBotId,"Webhook URL: "+createdResult.webhookUrl,"Webhook Secret: "+createdResult.webhookSecret,"Header: x-webhook-secret","API_BODY_TEMPLATE:",API_BODY_TEMPLATE,"SYSTEM PROMPT:",createdResult.systemPrompt].join("\n\n"); const blob=new Blob([content],{type:"text/plain;charset=utf-8"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="plasom-bot-setup-"+createdResult.projectId+".txt"; a.click(); URL.revokeObjectURL(url); setHasCopiedSecret(true); }} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-white">ดาวน์โหลดชุดตั้งค่าบอท (.txt)</button>
                     <button type="button" onClick={() => handleCopy(["ร้าน: "+name,"สาขา: "+branchName,"Project ID: "+createdResult.projectId,"Chatbot ID: "+botnoiBotId,"Webhook URL: "+createdResult.webhookUrl,"Webhook Secret: "+createdResult.webhookSecret,"API_BODY_TEMPLATE:",API_BODY_TEMPLATE,"SYSTEM PROMPT:",createdResult.systemPrompt].join("\n\n"),"prompt")} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-white">คัดลอกชุดตั้งค่าทั้งหมดในคลิกเดียว</button>
                   </div>
                   <label className="flex items-start gap-2 text-xs text-slate-200"><input type="checkbox" checked={confirmSavedSecret} onChange={(e) => setConfirmSavedSecret(e.target.checked)} className="mt-0.5"/>ฉันได้คัดลอกและเก็บรหัสลับ x-webhook-secret ไว้ในที่ปลอดภัยเรียบร้อยแล้ว</label>
                   {!hasCopiedSecret && !confirmSavedSecret && <p className="text-xs text-rose-300">ต้องคัดลอก Secret หรือยืนยันการบันทึกก่อนเข้าสู่ Dashboard</p>}
                 </div>
+
                 <div className="pt-2 flex justify-end">
                   <button
                     type="button"

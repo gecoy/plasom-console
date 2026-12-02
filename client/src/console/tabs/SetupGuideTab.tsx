@@ -29,7 +29,7 @@ import {
   readCachedTechnicians,
   readCachedTickets,
 } from '../consoleApi';
-import { belongsToProject, isDemoProject } from './tabUtils';
+import { belongsToProject, getDirectApiOrigin, isDemoProject } from './tabUtils';
 import api from '../../lib/api';
 
 type TargetTab = 'tickets' | 'conversations' | 'satisfaction' | 'technicians';
@@ -153,14 +153,7 @@ export function SetupGuideTab({ project, onNavigateTab }: Props) {
 
 function SetupGuideTabContent({ project, onNavigateTab }: Props) {
   const isDemo = isDemoProject(project.id);
-  const apiBase = `${window.location.origin}/api`;
-
-  const directApiOrigin =
-    typeof window !== 'undefined' && window.location.hostname === 'plasom-console.vercel.app'
-      ? 'https://plasom-console-api.vercel.app'
-      : typeof window !== 'undefined'
-        ? window.location.origin
-        : '';
+  const directApiOrigin = getDirectApiOrigin();
 
   const webhookUrl = `${directApiOrigin}/api/webhooks/${project.id}`;
 
@@ -193,7 +186,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
 
   useEffect(() => {
     if (isDemo) {
-      setEventSubscribeUrl(`${apiBase}/botnoi/webhook/events?projectId=${project.id}`);
+      setEventSubscribeUrl(`${directApiOrigin}/api/botnoi/webhook/events?projectId=${project.id}`);
       return;
     }
 
@@ -229,7 +222,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [apiBase, directApiOrigin, isDemo, project.id]);
+  }, [directApiOrigin, isDemo, project.id]);
 
   const [copiedKey, setCopiedKey] = useState<string>('');
   const [copyError, setCopyError] = useState('');

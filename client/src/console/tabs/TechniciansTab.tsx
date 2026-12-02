@@ -43,6 +43,7 @@ import {
 } from '../consoleApi';
 import { BotnoiBotPicker } from '../BotnoiBotPicker';
 import api from '../../lib/api';
+import { getDirectApiOrigin } from './tabUtils';
 
 // API ใบงานแบ่งหน้า (ค่าเริ่มต้น 25 ใบ สูงสุด 100 ใบ/หน้า) ต้องดึงต่อกันจนครบ ไม่งั้นนับงานช่างไม่ครบ
 async function fetchAllProjectTickets(projectId: string): Promise<any[]> {
@@ -157,6 +158,7 @@ function mapApiTech(t: any, projectId: string): ExtendedTechnician {
 export function TechniciansTab({ project }: Props) {
   const { user } = useAuth();
   const isDemo = project.id.startsWith('proj-');
+
   const [settingsProject, setSettingsProject] = useState(project);
   const [isEditingProjectSettings, setIsEditingProjectSettings] = useState(false);
   const [isSavingProjectSettings, setIsSavingProjectSettings] = useState(false);
@@ -172,6 +174,7 @@ export function TechniciansTab({ project }: Props) {
   });
   const [rotatedWebhookSecret, setRotatedWebhookSecret] = useState('');
   const [copiedWebhookValue, setCopiedWebhookValue] = useState<'url' | 'secret' | null>(null);
+
   const [techs, setTechs] = useState<ExtendedTechnician[]>(() =>
     isDemo ? [] : readCachedTechnicians(project.id).map((t: any) => mapApiTech(t, project.id))
   );
@@ -195,6 +198,7 @@ export function TechniciansTab({ project }: Props) {
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState('');
   const [projectTickets, setProjectTickets] = useState<any[]>(() => readCachedTickets(project.id));
+
   useEffect(() => {
     if (isDemo) return;
     let cancelled = false;
@@ -209,6 +213,7 @@ export function TechniciansTab({ project }: Props) {
       cancelled = true;
     };
   }, [isDemo, project.id]);
+
   const [deleteProjectText, setDeleteProjectText] = useState('');
   const [showDeleteProject, setShowDeleteProject] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
@@ -247,10 +252,12 @@ export function TechniciansTab({ project }: Props) {
     const name = projectSettingsForm.name.trim();
     const branchName = projectSettingsForm.branchName.trim();
     const category = projectSettingsForm.category.trim();
+
     if (!name || !branchName || !category) {
       showToast('กรุณากรอกชื่อร้าน ชื่อสาขา และหมวดหมู่ให้ครบ', 'error');
       return;
     }
+
     if (isDemo) {
       showToast('ร้านตัวอย่างไม่สามารถบันทึกการตั้งค่าได้ กรุณาใช้ร้านจริง', 'info');
       return;
@@ -264,6 +271,7 @@ export function TechniciansTab({ project }: Props) {
         .split(/[\n,]/)
         .map((field) => field.trim())
         .filter(Boolean);
+
       const updatedProject = await updateProjectApi(project.id, {
         name,
         branchName,
@@ -276,6 +284,7 @@ export function TechniciansTab({ project }: Props) {
         requiredFields,
         features: projectSettingsForm.features,
       });
+
       setSettingsProject(updatedProject);
       setProjectSettingsForm({
         name: updatedProject.name,
@@ -356,7 +365,6 @@ export function TechniciansTab({ project }: Props) {
       showToast('ร้านตัวอย่างไม่สามารถบันทึกช่างได้ กรุณาใช้ร้านจริง', 'info');
       return;
     }
-
     setSaving(true);
     try {
       const created = await createProjectTechnicianApi(project.id, {
@@ -411,7 +419,6 @@ export function TechniciansTab({ project }: Props) {
       showToast('ร้านตัวอย่างไม่สามารถแก้ไขช่างได้', 'info');
       return;
     }
-
     setSaving(true);
     try {
       const updated = await updateProjectTechnicianApi(project.id, editingTech.id, {
@@ -461,7 +468,6 @@ export function TechniciansTab({ project }: Props) {
     if (!tech || isDemo) return;
     const nextStatus: TechStatus =
       tech.status === 'AVAILABLE' ? 'BUSY' : tech.status === 'BUSY' ? 'INACTIVE' : 'AVAILABLE';
-
     // เปลี่ยนบนจอทันที ถ้าบันทึกไม่ผ่านค่อยย้อนกลับ
     setTechs((prev) => prev.map((t) => (t.id === techId ? { ...t, status: nextStatus } : t)));
     try {
@@ -497,6 +503,7 @@ export function TechniciansTab({ project }: Props) {
   const getOpenJobCount = (tech: ExtendedTechnician) => projectTickets.filter((ticket:any) => (ticket.technicianId===tech.id || ticket.technician?.id===tech.id || ticket.assignedTechnicianId===tech.id || ticket.assignedTo?.id===tech.id || ticket.technicianName===tech.name) && ['RECEIVED','IN_PROGRESS'].includes(String(ticket.status||'').toUpperCase())).length;
 
   const exportTechniciansCsv = () => { const rows = [['ชื่อช่าง','เบอร์โทร','LINE ID','ทักษะ','สถานะ','จำนวนงานคงค้าง'], ...allProjectTechs.map(t => [t.name,t.phone||'',t.lineId||'',t.specialty,t.status,getOpenJobCount(t)])]; const cell=(v:unknown)=>{ let x=String(v??''); if(/^[=+@\t\r]/.test(x)||/^-./.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; }; const csv='\uFEFF'+rows.map(r=>r.map(cell).join(',')).join('\r\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download='technicians.csv'; a.click(); URL.revokeObjectURL(a.href); };
+
   const handleDeleteProject = async () => { if (deleteProjectText !== project.name) return; setDeletingProject(true); try { await api.delete('/projects/'+project.id); removeProjectFromCache(project.id,user?.id); window.location.assign('/projects'); } catch (err) { showToast(getApiErrorMessage(err,'ลบโปรเจกต์ไม่สำเร็จ'),'error'); setDeletingProject(false); } };
 
   // Append Quick Skill Tag
@@ -548,7 +555,6 @@ export function TechniciansTab({ project }: Props) {
       <div className="relative rounded-2xl overflow-hidden border border-slate-800/70 bg-gradient-to-br from-[#0d1220]/95 via-[#111827]/95 to-[#0b0f19]/95 shadow-xl">
         <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-orange-500/60 to-transparent" />
         <div className="absolute top-0 right-1/4 w-64 h-16 bg-orange-500/10 blur-2xl pointer-events-none rounded-full" />
-
         <div className="relative p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="shrink-0 w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500/30 to-amber-600/20 border border-orange-500/30 flex items-center justify-center shadow-lg shadow-orange-500/10">
@@ -739,7 +745,6 @@ export function TechniciansTab({ project }: Props) {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {projectTechs.map((tech) => {
             const statusCfg = TECH_STATUS_CONFIG[tech.status] || TECH_STATUS_CONFIG.AVAILABLE;
-
             return (
               <div
                 key={tech.id}
@@ -761,7 +766,6 @@ export function TechniciansTab({ project }: Props) {
                       >
                         {getInitials(tech.name)}
                       </div>
-
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <h3 className="font-bold text-base text-white truncate leading-tight">
@@ -890,7 +894,6 @@ export function TechniciansTab({ project }: Props) {
                       <Pencil className="w-3.5 h-3.5" />
                       <span>แก้ไข</span>
                     </button>
-
                     <button
                       type="button"
                       onClick={() => setDeletingTech(tech)}
@@ -906,7 +909,6 @@ export function TechniciansTab({ project }: Props) {
           })}
         </div>
       )}
-
 
       {/* Bot Connection Settings Box (Navy Theme) */}
       <div className="bg-[#111827] p-6 rounded-2xl border border-slate-800 shadow-sm space-y-4">
@@ -929,7 +931,7 @@ export function TechniciansTab({ project }: Props) {
 
         {isEditingProjectSettings ? (
           <div className="space-y-4 pt-1">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {[
                 { label: 'ชื่อร้าน', key: 'name', value: projectSettingsForm.name },
                 { label: 'ชื่อสาขา', key: 'branchName', value: projectSettingsForm.branchName },
@@ -964,7 +966,6 @@ export function TechniciansTab({ project }: Props) {
                 </div>
               ))}
             </div>
-
 
             <label className="block text-xs text-slate-300 space-y-1">
               <span>ข้อความทักทาย</span>
@@ -1109,12 +1110,12 @@ export function TechniciansTab({ project }: Props) {
           <div className="text-xs font-semibold text-slate-300">Webhook สำหรับรับใบงาน</div>
           <div className="flex flex-wrap items-center gap-2">
             <code className="min-w-0 flex-1 p-2.5 rounded-lg bg-[#0b0f19] border border-slate-800 text-xs text-orange-300 break-all">
-              {window.location.origin}/api/webhooks/{project.id}
+              {getDirectApiOrigin()}/api/webhooks/{project.id}
             </code>
             <button
               type="button"
               onClick={() =>
-                handleCopyWebhookValue(`${window.location.origin}/api/webhooks/${project.id}`, 'url')
+                handleCopyWebhookValue(`${getDirectApiOrigin()}/api/webhooks/${project.id}`, 'url')
               }
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-200 hover:bg-slate-700 cursor-pointer"
             >
@@ -1130,6 +1131,7 @@ export function TechniciansTab({ project }: Props) {
               สุ่มรหัสลับ x-webhook-secret ใหม่
             </button>
           </div>
+
           {rotatedWebhookSecret && (
             <div className="space-y-1.5">
               <div className="text-xs text-amber-300">
@@ -1265,7 +1267,6 @@ export function TechniciansTab({ project }: Props) {
                       className="w-full h-[38px] px-3 rounded-xl bg-[#070b14] border border-slate-700/80 text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none transition-colors"
                     />
                   </div>
-
                   <div>
                     <label className="font-medium text-slate-300 block mb-1">เบอร์โทรศัพท์ติดต่อ</label>
                     <input
@@ -1276,7 +1277,6 @@ export function TechniciansTab({ project }: Props) {
                       className="w-full h-[38px] px-3 rounded-xl bg-[#070b14] border border-slate-700/80 text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none transition-colors"
                     />
                   </div>
-
                   <div>
                     <label className="font-medium text-slate-300 block mb-1">LINE ID สำหรับรับงาน</label>
                     <input
@@ -1287,7 +1287,6 @@ export function TechniciansTab({ project }: Props) {
                       className="w-full h-[38px] px-3 rounded-xl bg-[#070b14] border border-slate-700/80 text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none transition-colors"
                     />
                   </div>
-
                   <div>
                     <label className="font-medium text-slate-300 block mb-1">ความถนัด / ทักษะเฉพาะทาง</label>
                     <input
@@ -1329,7 +1328,6 @@ export function TechniciansTab({ project }: Props) {
                     <ShieldCheck className="w-3.5 h-3.5 text-orange-400" />
                     <span>สถานะความพร้อมในการรับงาน</span>
                   </div>
-
                   <div className="grid grid-cols-3 gap-2.5">
                     {(['AVAILABLE', 'BUSY', 'INACTIVE'] as const).map((st) => {
                       const cfg = TECH_STATUS_CONFIG[st];
@@ -1588,6 +1586,7 @@ export function TechniciansTab({ project }: Props) {
                     onChange={(e) => setEditSpecialty(e.target.value)}
                     className="w-full h-[38px] px-3 rounded-xl bg-[#070b14] border border-slate-700/80 text-slate-100 focus:border-orange-500 focus:outline-none transition-colors"
                   />
+
                   <div className="p-3 rounded-xl bg-[#070b14]/90 border border-slate-800/90 space-y-2">
                     <span className="text-[11px] text-slate-400 block font-medium">แท็กทักษะแนะนำ (คลิกเพื่อเติมด่วน):</span>
                     <div className="flex flex-wrap gap-1.5">
@@ -1696,7 +1695,7 @@ export function TechniciansTab({ project }: Props) {
               <button
                 type="button"
                 onClick={handleSaveEdit}
-                  disabled={saving}
+                disabled={saving}
                 className="px-5 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-white text-xs font-bold cursor-pointer transition-all flex items-center gap-1.5 shadow-lg shadow-orange-500/25"
               >
                 <Check className="w-4 h-4" />
