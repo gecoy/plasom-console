@@ -6,6 +6,7 @@ import { LandingConsolePage } from './console/LandingConsolePage';
 import { ProjectsListPage } from './console/ProjectsListPage';
 import { CreateProjectWizardPage } from './console/CreateProjectWizardPage';
 import { ConsoleLayout } from './console/ConsoleLayout';
+import { PublicTrackingPage } from './console/PublicTrackingPage';
 
 function RouteAndWidgetController() {
   const { pathname } = useLocation();
@@ -54,6 +55,8 @@ export default function App() {
         <Routes>
           <Route path="/" element={<LandingConsolePage />} />
           <Route path="/login" element={<ConsoleLoginPage />} />
+          <Route path="/track" element={<PublicTrackingPage />} />
+          <Route path="/track/:trackingCode" element={<PublicTrackingPage />} />
           <Route
             path="/projects"
             element={

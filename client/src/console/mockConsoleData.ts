@@ -20,6 +20,7 @@ export interface ProjectItem {
   requiredFields: string[];
   features: BotFeatures;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ConsoleTicket {

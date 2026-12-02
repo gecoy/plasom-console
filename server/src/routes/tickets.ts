@@ -3,6 +3,7 @@ import rateLimit from "express-rate-limit";
 import {
   createTicket,
   getTicketByCode,
+  getPublicTicketTracking,
   getMessages,
   createCustomerMessage,
   getMyTickets,
@@ -74,6 +75,9 @@ router.get("/tts", getThaiFemaleVoice);
 // GET /api/tickets/my (ต้องอยู่ก่อน /:code เสมอ)
 // ==========================================
 router.get("/my", authRequired, getMyTickets);
+
+// GET /api/tickets/public-track/:code (ต้องอยู่ก่อน /:code เสมอ)
+router.get("/public-track/:code", trackingLimiter, getPublicTicketTracking);
 
 // GET /api/tickets/:code (public + rate limit)
 router.get("/:code", trackingLimiter, getTicketByCode);

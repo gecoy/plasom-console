@@ -115,6 +115,7 @@ export function mapApiProjectToItem(raw: ApiProjectRecord): ProjectItem {
       ...(raw.features && typeof raw.features === 'object' ? raw.features : {}),
     },
     createdAt: raw.createdAt ? raw.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
+    updatedAt: raw.updatedAt,
   };
 }
 

@@ -25,6 +25,9 @@ import {
   Droplets,
   Laptop,
   Camera,
+  BookOpen,
+  Copy,
+  Star,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -47,6 +50,7 @@ import {
 } from '../components/ui/twenty-first';
 
 type BotFilterKey = 'all' | 'full' | 'chat';
+type ProjectSortMode = 'updated' | 'created' | 'name';
 
 /** รหัสบอทว่าง หรือเป็นรหัสตัวอย่าง/รหัสปลอมจากระบบเก่า (auto-/bn-) = ยังรับแชทจาก Botnoi ไม่ได้ */
 function isPlaceholderBotId(id: string | null | undefined): boolean {
@@ -154,12 +158,73 @@ export function ProjectsListPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [botFilter, setBotFilter] = useState<BotFilterKey>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [sortMode, setSortMode] = useState<ProjectSortMode>('updated');
+  const [pinnedProjectIds, setPinnedProjectIds] = useState<string[]>([]);
+  const [pinError, setPinError] = useState('');
+  const [copyError, setCopyError] = useState('');
+  const [copiedWebhookId, setCopiedWebhookId] = useState<string | null>(null);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
 
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const userId = user?.id;
+  const pinnedStorageKey = userId ? `plasom_pinned_projects_${userId}` : null;
   const deleteDialogCancelRef = useRef<HTMLButtonElement>(null);
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!pinnedStorageKey) {
+      setPinnedProjectIds([]);
+      return;
+    }
+    try {
+      const savedPins = localStorage.getItem(pinnedStorageKey);
+      const parsedPins: unknown = savedPins ? JSON.parse(savedPins) : [];
+      if (!Array.isArray(parsedPins) || !parsedPins.every((id) => typeof id === 'string')) {
+        throw new Error('ข้อมูลร้านที่ปักหมุดไม่ถูกต้อง');
+      }
+      setPinnedProjectIds(parsedPins);
+      setPinError('');
+    } catch {
+      setPinError('อ่านรายการร้านที่ปักหมุดไม่สำเร็จ กรุณาตรวจสอบพื้นที่จัดเก็บในเบราว์เซอร์');
+    }
+  }, [pinnedStorageKey]);
+
+  // กด Esc ปิดคู่มือได้ทันที ไม่ต้องคลิกในกล่องก่อน
+  useEffect(() => {
+    if (!isGuideOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsGuideOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isGuideOpen]);
+
+  const togglePinnedProject = (projectId: string) => {
+    if (!pinnedStorageKey) return;
+    const nextPins = pinnedProjectIds.includes(projectId)
+      ? pinnedProjectIds.filter((id) => id !== projectId)
+      : [...pinnedProjectIds, projectId];
+    try {
+      localStorage.setItem(pinnedStorageKey, JSON.stringify(nextPins));
+      setPinnedProjectIds(nextPins);
+      setPinError('');
+    } catch {
+      setPinError('บันทึกร้านที่ปักหมุดไม่สำเร็จ กรุณาอนุญาตพื้นที่จัดเก็บในเบราว์เซอร์');
+    }
+  };
+
+  const copyProjectWebhook = async (projectId: string) => {
+    const webhookUrl = new URL(`/api/webhooks/${projectId}`, window.location.origin).toString();
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setCopiedWebhookId(projectId);
+      setCopyError('');
+    } catch {
+      setCopiedWebhookId(null);
+      setCopyError('คัดลอก Webhook ไม่สำเร็จ กรุณาตรวจสอบสิทธิ์ Clipboard ของเบราว์เซอร์');
+    }
+  };
 
   useEffect(() => {
     if (projectPendingDelete) {
@@ -303,8 +368,20 @@ export function ProjectsListPage() {
           : proj.chatbotConnected;
 
       return matchesQuery && matchesFilter;
+    }).sort((a, b) => {
+      const pinDifference =
+        Number(pinnedProjectIds.includes(b.id)) - Number(pinnedProjectIds.includes(a.id));
+      if (pinDifference !== 0) return pinDifference;
+
+      if (sortMode === 'name') return a.name.localeCompare(b.name, 'th');
+      if (sortMode === 'created') {
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+      const updatedA = a.updatedAt || a.createdAt;
+      const updatedB = b.updatedAt || b.createdAt;
+      return new Date(updatedB).getTime() - new Date(updatedA).getTime();
     });
-  }, [projects, searchQuery, botFilter]);
+  }, [projects, searchQuery, botFilter, pinnedProjectIds, sortMode]);
 
   return (
     <AuroraBackground
@@ -367,13 +444,20 @@ export function ProjectsListPage() {
             </div>
 
             {projects.length > 0 && (
-              <ShimmerLink
-                to="/projects/new"
-                className="px-5 py-3 text-sm self-start sm:self-auto shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>สร้างโปรเจกต์ใหม่</span>
-              </ShimmerLink>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setIsGuideOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-3 text-xs font-semibold text-slate-200 transition-colors hover:border-orange-400/50 hover:text-orange-200"
+                >
+                  <BookOpen className="h-4 w-4 text-orange-300" />
+                  คู่มือเตรียมบอทก่อนเริ่มใช้งาน
+                </button>
+                <ShimmerLink to="/projects/new" className="px-5 py-3 text-sm shrink-0">
+                  <Plus className="w-4 h-4" />
+                  <span>สร้างโปรเจกต์ใหม่</span>
+                </ShimmerLink>
+              </div>
             )}
           </div>
         </ScrollReveal>
@@ -452,6 +536,14 @@ export function ProjectsListPage() {
                     <Plus className="w-4 h-4" />
                     <span>สร้างโปรเจกต์แรกของคุณ</span>
                   </ShimmerLink>
+                  <button
+                    type="button"
+                    onClick={() => setIsGuideOpen(true)}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-5 py-3.5 text-xs font-semibold text-slate-200 transition-colors hover:border-orange-400/50 hover:text-orange-200 sm:text-sm"
+                  >
+                    <BookOpen className="h-4 w-4 text-orange-300" />
+                    คู่มือเตรียมบอทก่อนเริ่มใช้งาน
+                  </button>
                   <ShimmerButton
                     type="button"
                     variant="dark"
@@ -537,6 +629,18 @@ export function ProjectsListPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5">
+                  <label className="flex items-center gap-2 text-xs text-slate-400">
+                    เรียงตาม
+                    <select
+                      value={sortMode}
+                      onChange={(event) => setSortMode(event.target.value as ProjectSortMode)}
+                      className="rounded-lg border border-slate-800 bg-[#070b14] px-2.5 py-2 text-xs text-slate-200 outline-none focus:border-orange-500/70"
+                    >
+                      <option value="updated">อัปเดตล่าสุด</option>
+                      <option value="created">สร้างล่าสุด</option>
+                      <option value="name">ชื่อร้าน ก-ฮ</option>
+                    </select>
+                  </label>
                   <div className="overflow-x-auto no-scrollbar">
                     <TubelightTabs<BotFilterKey>
                       activeKey={botFilter}
@@ -586,6 +690,11 @@ export function ProjectsListPage() {
                   </div>
                 </div>
               </div>
+              {(pinError || copyError) && (
+                <p role="alert" className="mb-4 rounded-xl border border-rose-500/20 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+                  {pinError || copyError}
+                </p>
+              )}
             </ScrollReveal>
 
             {filteredProjects.length === 0 ? (
@@ -647,6 +756,25 @@ export function ProjectsListPage() {
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                                     ออนไลน์
                                   </span>
+                                  <button
+                                    type="button"
+                                    aria-label={pinnedProjectIds.includes(proj.id) ? `เลิกปักหมุดร้าน ${proj.name}` : `ปักหมุดร้าน ${proj.name}`}
+                                    aria-pressed={pinnedProjectIds.includes(proj.id)}
+                                    title="ปักหมุดสาขาที่ใช้บ่อย"
+                                    onClick={() => togglePinnedProject(proj.id)}
+                                    className={`rounded-lg p-2 transition-colors ${pinnedProjectIds.includes(proj.id) ? 'text-amber-300 hover:bg-amber-500/10' : 'text-slate-500 hover:bg-slate-800 hover:text-amber-300'}`}
+                                  >
+                                    <Star className={`h-4 w-4 ${pinnedProjectIds.includes(proj.id) ? 'fill-current' : ''}`} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`คัดลอก Webhook URL ร้าน ${proj.name}`}
+                                    title={copiedWebhookId === proj.id ? 'คัดลอก Webhook แล้ว' : 'คัดลอก Webhook URL'}
+                                    onClick={() => void copyProjectWebhook(proj.id)}
+                                    className={`rounded-lg p-2 transition-colors ${copiedWebhookId === proj.id ? 'text-emerald-300' : 'text-slate-400 hover:bg-slate-800 hover:text-orange-300'}`}
+                                  >
+                                    {copiedWebhookId === proj.id ? <CheckCircle2 className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                                  </button>
                                   <button
                                     type="button"
                                     aria-label={`ลบโปรเจกต์ร้านค้า ${proj.name}`}
@@ -803,6 +931,25 @@ export function ProjectsListPage() {
                         </Link>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={pinnedProjectIds.includes(proj.id) ? `เลิกปักหมุดร้าน ${proj.name}` : `ปักหมุดร้าน ${proj.name}`}
+                            aria-pressed={pinnedProjectIds.includes(proj.id)}
+                            title="ปักหมุดสาขาที่ใช้บ่อย"
+                            onClick={() => togglePinnedProject(proj.id)}
+                            className={`rounded-lg p-2 transition-colors ${pinnedProjectIds.includes(proj.id) ? 'text-amber-300 hover:bg-amber-500/10' : 'text-slate-500 hover:bg-slate-800 hover:text-amber-300'}`}
+                          >
+                            <Star className={`h-4 w-4 ${pinnedProjectIds.includes(proj.id) ? 'fill-current' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`คัดลอก Webhook URL ร้าน ${proj.name}`}
+                            title={copiedWebhookId === proj.id ? 'คัดลอก Webhook แล้ว' : 'คัดลอก Webhook URL'}
+                            onClick={() => void copyProjectWebhook(proj.id)}
+                            className={`rounded-lg p-2 transition-colors ${copiedWebhookId === proj.id ? 'text-emerald-300' : 'text-slate-400 hover:bg-slate-800 hover:text-orange-300'}`}
+                          >
+                            {copiedWebhookId === proj.id ? <CheckCircle2 className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                          </button>
                           <span
                             className={`text-xs px-2.5 py-1 rounded-lg font-medium ${
                               getChatbotState(proj) === 'connected'
@@ -860,6 +1007,83 @@ export function ProjectsListPage() {
           </>
         )}
       </main>
+      {isGuideOpen && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-md"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setIsGuideOpen(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setIsGuideOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bot-setup-guide-title"
+            className="w-full max-w-2xl rounded-3xl border border-slate-700 bg-[#101727] p-5 shadow-2xl sm:p-8"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-orange-300">
+                  เริ่มต้นใช้งาน
+                </p>
+                <h2 id="bot-setup-guide-title" className="mt-1 text-xl font-extrabold text-white">
+                  คู่มือเตรียมบอทก่อนเริ่มใช้งาน
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="ปิดคู่มือ"
+                onClick={() => setIsGuideOpen(false)}
+                className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <ol className="mt-6 space-y-4">
+              <li className="rounded-2xl border border-slate-800 bg-[#0b111e] p-4">
+                <h3 className="font-bold text-white">1. เตรียม Chatbot ID จาก Botnoi</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
+                  สร้างบอทและผูก LINE OA ที่ <span className="text-orange-200">console.botnoi.ai</span>
+                  {' '}จากนั้นเปิดหน้าบอทแล้วคัดลอกรหัส Chatbot ID ที่แสดงใน URL เพื่อใช้ตอนสร้างร้าน
+                </p>
+              </li>
+              <li className="rounded-2xl border border-slate-800 bg-[#0b111e] p-4">
+                <h3 className="font-bold text-white">2. สร้างโปรเจกต์ร้านค้า</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
+                  กดสร้างโปรเจกต์ กรอกข้อมูลร้านและ Chatbot ID เพื่อรับ Webhook URL, รหัสลับสำหรับเชื่อมต่อ
+                  และแม่แบบ System Prompt ประจำร้าน
+                </p>
+              </li>
+              <li className="rounded-2xl border border-slate-800 bg-[#0b111e] p-4">
+                <h3 className="font-bold text-white">3. ตั้งค่า Botnoi Studio</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
+                  นำตัวแปร <code className="text-orange-200">&lt;customer_name&gt;</code>,{' '}
+                  <code className="text-orange-200">&lt;phone&gt;</code>,{' '}
+                  <code className="text-orange-200">&lt;device&gt;</code>,{' '}
+                  <code className="text-orange-200">&lt;symptom&gt;</code>,{' '}
+                  <code className="text-orange-200">&lt;address&gt;</code> และ{' '}
+                  <code className="text-orange-200">&lt;appointment_date&gt;</code> พร้อม API{' '}
+                  <code className="text-orange-200">API_createRepairTicket</code> ไปตั้งค่าใน Botnoi Studio
+                  ตาม JSON Body และ System Prompt ที่ระบบเตรียมให้ บอทจะเปิดใบงานและรับแชทสดอัตโนมัติ
+                </p>
+              </li>
+            </ol>
+
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIsGuideOpen(false)}
+                className="rounded-xl bg-orange-500 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-orange-400"
+              >
+                เข้าใจแล้ว
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {projectPendingDelete && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md animate-in fade-in duration-200"
