@@ -155,8 +155,21 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
   const isDemo = isDemoProject(project.id);
   const apiBase = `${window.location.origin}/api`;
 
-  // 1. State เก็บลิงก์ Event Subscribe URL ประจำร้าน
+  const directApiOrigin =
+    typeof window !== 'undefined' && window.location.hostname === 'plasom-console.vercel.app'
+      ? 'https://plasom-console-api.vercel.app'
+      : typeof window !== 'undefined'
+        ? window.location.origin
+        : '';
+
+  const webhookUrl = `${directApiOrigin}/api/webhooks/${project.id}`;
+
+  // 1. State เก็บลิงก์ Event Subscribe URL และสถานะ Provider Token ประจำร้าน
   const [eventSubscribeUrl, setEventSubscribeUrl] = useState('');
+  const [providerTokenInput, setProviderTokenInput] = useState('');
+  const [hasProviderToken, setHasProviderToken] = useState(false);
+  const [savingProviderToken, setSavingProviderToken] = useState(false);
+  const [providerTokenMsg, setProviderTokenMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [counts, setCounts] = useState<{ tickets: number; techs: number }>(() => {
     if (isDemo) {
@@ -199,25 +212,24 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
         // fallback to cached counts
       });
 
-    // 2. ดึงลิงก์ Event Subscribe URL เฉพาะร้าน
+    // 2. ดึงลิงก์ Event Subscribe URL เฉพาะร้าน และสถานะ hasProviderToken
     api
       .get(`/botnoi/projects/${project.id}/event-url`)
       .then((res) => {
         if (cancelled) return;
+        const directUrl = res.data?.data?.eventSubscribeUrl || '';
         const eventPath = res.data?.data?.eventPath;
-        const fallbackUrl = res.data?.data?.eventSubscribeUrl || '';
-        setEventSubscribeUrl(eventPath ? `${apiBase}${eventPath}` : fallbackUrl);
+        setEventSubscribeUrl(directUrl || (eventPath ? `${directApiOrigin}/api${eventPath}` : ''));
+        setHasProviderToken(Boolean(res.data?.data?.hasProviderToken));
       })
       .catch(() => {
-        if (!cancelled) {
-          setEventSubscribeUrl('');
-        }
+        if (!cancelled) setEventSubscribeUrl('');
       });
 
     return () => {
       cancelled = true;
     };
-  }, [apiBase, isDemo, project.id]);
+  }, [apiBase, directApiOrigin, isDemo, project.id]);
 
   const [copiedKey, setCopiedKey] = useState<string>('');
   const [copyError, setCopyError] = useState('');
@@ -249,9 +261,8 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
   const hasBoundChatbot =
     Boolean(project.botnoiBotId?.trim()) && !/^(auto-|bn-)/i.test(project.botnoiBotId.trim());
 
-  const webhookUrl = `${window.location.origin}/api/webhooks/${project.id}`;
   const resolvedEventSubscribeUrl =
-    eventSubscribeUrl || `${apiBase}/botnoi/webhook/events?projectId=${project.id}`;
+    eventSubscribeUrl || `${directApiOrigin}/api/botnoi/webhook/events?projectId=${project.id}`;
 
   const systemPrompt = buildStoreSystemPrompt({
     storeName: project.name,
@@ -271,6 +282,32 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
       }, 2000);
     } catch {
       setCopyError('เบราว์เซอร์ไม่อนุญาตให้คัดลอกอัตโนมัติ กรุณาเลือกข้อความแล้วคัดลอกด้วยตนเอง');
+    }
+  };
+
+  const handleSaveProviderToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!providerTokenInput.trim()) return;
+    setSavingProviderToken(true);
+    setProviderTokenMsg(null);
+    try {
+      await api.put(`/botnoi/projects/${project.id}/provider-token`, {
+        token: providerTokenInput.trim(),
+      });
+      setHasProviderToken(true);
+      setProviderTokenInput('');
+      setProviderTokenMsg({
+        ok: true,
+        text: 'ผูก Token ประจำร้านสำเร็จ! ระบบส่งปุ่มให้ดาว 1–5 ดาวหลังปิดงานและตอบแชทแอดมินพร้อมใช้งานแล้ว',
+      });
+    } catch (err: any) {
+      const rawErr = err.response?.data?.error;
+      setProviderTokenMsg({
+        ok: false,
+        text: typeof rawErr === 'string' ? rawErr : 'บันทึก Token ไม่สำเร็จ กรุณาตรวจสอบ Token อีกครั้ง',
+      });
+    } finally {
+      setSavingProviderToken(false);
     }
   };
 
@@ -655,6 +692,10 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
                 {API_BODY_TEMPLATE}
               </pre>
             </div>
+
+            <div className="rounded-lg bg-orange-500/10 border border-orange-500/30 p-2.5 text-orange-200 leading-relaxed">
+              <strong>สำคัญมาก:</strong> หลังวางค่าครบแล้ว ต้องกดปุ่มสีดำ <strong className="text-white">RUN API</strong> ขวามือ 1 ครั้งก่อนกด Save เพื่อให้บอทจำโครงสร้างรหัสใบงาน (<code className="text-orange-300">trackingCode</code>)
+            </div>
           </div>
         </div>
 
@@ -758,6 +799,52 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
           </div>
         </div>
 
+        {/* บล็อกผูก Provider Access Token ส่งปุ่มรีวิว 1-5 ดาว & ตอบแชทแอดมิน */}
+        <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-slate-200">
+              ผูก Access Token ของ Provider ร้านนี้ (ใช้ส่งปุ่มให้ดาว 1–5 ดาวหลังปิดงาน &amp; พิมพ์ตอบแชทแอดมิน):
+            </div>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                hasProviderToken
+                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+              }`}
+            >
+              {hasProviderToken ? 'ผูก Token ส่งปุ่มรีวิวแล้ว' : 'ยังไม่ได้ผูก Token ส่งปุ่มรีวิว'}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            คัดลอก Token จากแท็บ <strong className="text-slate-200">สิทธิการเข้าถึง</strong> ในหน้า Provider บน developers.botnoi.ai มาวางด้านล่าง (และตรวจสอบว่าในแท็บ <strong className="text-slate-200">APIs</strong> เปิดสวิตช์อนุญาตส่งข้อความไว้แล้ว)
+          </p>
+          <form onSubmit={handleSaveProviderToken} className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="password"
+              value={providerTokenInput}
+              onChange={(e) => setProviderTokenInput(e.target.value)}
+              placeholder={
+                hasProviderToken
+                  ? 'ผูกไว้เรียบร้อยแล้ว (วาง Token ใหม่ทับได้หากต้องการเปลี่ยน)'
+                  : 'วาง Access Token จากแท็บ สิทธิการเข้าถึง ของ Provider...'
+              }
+              className="flex-1 px-3 py-2 rounded-lg bg-[#111827] border border-slate-700 font-mono text-xs text-emerald-300 placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+            />
+            <button
+              type="submit"
+              disabled={savingProviderToken || !providerTokenInput.trim()}
+              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              {savingProviderToken ? 'กำลังตรวจสอบ...' : 'บันทึก Token ร้านนี้'}
+            </button>
+          </form>
+          {providerTokenMsg && (
+            <p className={`text-xs ${providerTokenMsg.ok ? 'text-emerald-300' : 'text-rose-400'}`}>
+              {providerTokenMsg.text}
+            </p>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
           <div className="p-3.5 rounded-xl bg-[#111827] border border-slate-800 flex items-center justify-between gap-2 text-xs">
             <span className="text-slate-400">สถานะรหัส Chatbot ID ของร้าน:</span>
@@ -776,15 +863,17 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
             <span className="text-slate-400">ส่งปุ่มรีวิว 1–5 ดาวหลังปิดงาน:</span>
             <span
               className={`px-2.5 py-1 rounded-full font-semibold border ${
-                project.features.collectCsat && hasBoundChatbot
+                project.features.collectCsat && hasBoundChatbot && hasProviderToken
                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                   : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
               }`}
             >
               {project.features.collectCsat
-                ? hasBoundChatbot
-                  ? 'พร้อมส่งอัตโนมัติ'
-                  : 'รอผูกรหัส Chatbot ID'
+                ? !hasBoundChatbot
+                  ? 'รอผูกรหัส Chatbot ID'
+                  : !hasProviderToken
+                    ? 'รอผูก Provider Token'
+                    : 'พร้อมส่งอัตโนมัติ'
                 : 'ปิดสวิตช์ CSAT อยู่'}
             </span>
           </div>

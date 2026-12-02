@@ -1,8 +1,4 @@
-// ===========================
-// Botnoi Developer Platform API client
-// เอกสาร: https://developers.botnoi.ai
-// ใช้ Channel Access Token ของ Provider "Plasom Console" (env BOTNOI_CHANNEL_ACCESS_TOKEN)
-// ===========================
+import crypto from "crypto";
 
 const BOTNOI_API_BASE = process.env.BOTNOI_API_BASE || "https://api-gateway.botnoi.ai";
 const REQUEST_TIMEOUT_MS = 8000;
@@ -11,8 +7,8 @@ export const REVIEW_POSTBACK_PREFIX = "plasom_review";
 export const REVIEW_SKIP_COMMENT_PREFIX = "plasom_review_skip";
 
 export type BotnoiSource = {
-  source_channel: string; // line / facebook / app
-  source_type: string; // user / group / room
+  source_channel: string;
+  source_type: string;
   source_id: string;
 };
 
@@ -28,6 +24,60 @@ export class BotnoiApiError extends Error {
   constructor(message: string, readonly status?: number) {
     super(message);
     this.name = "BotnoiApiError";
+  }
+}
+
+/** สกัดรหัสบอท 24 ตัวอักษร กรณีผู้ใช้เผลอวาง URL เต็ม เช่น https://console.botnoi.ai/home/<id>/chat */
+export function extractBotnoiBotId(raw?: string | null): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const match =
+    trimmed.match(/(?:home\/|bot[_-]?id=)([a-f0-9]{24})/i) ||
+    trimmed.match(/\b([a-f0-9]{24})\b/i);
+  return match ? match[1] : trimmed;
+}
+
+function getProviderCipherKey(): Buffer | null {
+  const secret =
+    process.env.JWT_SECRET?.trim() ||
+    process.env.BOTNOI_EVENT_TOKEN?.trim() ||
+    "";
+  if (!secret) return null;
+  return crypto.createHash("sha256").update(`plasom-provider-token:${secret}`).digest();
+}
+
+/** เข้ารหัส Provider Token ของร้านลูกค้าด้วย AES-256-GCM ก่อนเก็บลง JSON features */
+export function encryptProjectBotnoiToken(plainToken: string): string {
+  const key = getProviderCipherKey();
+  if (!key) throw new Error("ยังไม่ได้ตั้งค่ากุญแจเข้ารหัสบนเซิร์ฟเวอร์");
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(plainToken.trim(), "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
+}
+
+/** ถอดรหัส Provider Token ประจำร้าน (คืน undefined หากร้านยังไม่ได้ผูก Token เอง) */
+export function decryptProjectBotnoiToken(features: unknown): string | undefined {
+  if (!features || typeof features !== "object" || Array.isArray(features)) return undefined;
+  const raw = (features as Record<string, unknown>).botnoiTokenEnc;
+  if (typeof raw !== "string" || !raw.includes(":")) return undefined;
+  const [ivHex, tagHex, dataHex] = raw.split(":");
+  if (!ivHex || !tagHex || !dataHex) return undefined;
+  const key = getProviderCipherKey();
+  if (!key) return undefined;
+  try {
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(ivHex, "hex"));
+    decipher.setAuthTag(Buffer.from(tagHex, "hex"));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataHex, "hex")),
+      decipher.final(),
+    ]);
+    const token = decrypted.toString("utf8").trim();
+    return token || undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -63,7 +113,6 @@ async function botnoiRequest<T>(
     });
     const text = await res.text();
     if (!res.ok) {
-      // ไม่แนบ token หรือ body ที่ส่งไปใน error เพื่อกันข้อมูลรั่วลง log
       throw new BotnoiApiError(`Botnoi API ${method} ${path} ตอบ ${res.status}`, res.status);
     }
     if (!text) return {} as T;
@@ -80,31 +129,34 @@ async function botnoiRequest<T>(
   }
 }
 
-/** ส่งข้อความหาลูกค้าในห้องแชทที่เคยทักบอทแล้ว (POST /developer/platform-api/push-msgs) */
+/** ส่งข้อความหาลูกค้าในห้องแชท (รองรับทั้ง Token ประจำร้านลูกค้า และ Token กลางของระบบ) */
 export async function pushMessages(
   botId: string,
   source: BotnoiSource,
-  messages: BotnoiOutgoingMessage[]
+  messages: BotnoiOutgoingMessage[],
+  tokenOverride?: string
 ): Promise<void> {
-  await botnoiRequest("POST", "/developer/platform-api/push-msgs", {
-    bot_id: botId,
-    source,
-    messages,
-  });
+  await botnoiRequest(
+    "POST",
+    "/developer/platform-api/push-msgs",
+    {
+      bot_id: extractBotnoiBotId(botId),
+      source,
+      messages,
+    },
+    tokenOverride
+  );
 }
 
-/** ดึงรายชื่อบอทของบัญชี (GET /developer/platform-api/bot/my) — รองรับทั้ง Token รายร้านและ Token กลาง */
 export async function listMyBots(tokenOverride?: string): Promise<unknown> {
   return botnoiRequest("GET", "/developer/platform-api/bot/my", undefined, tokenOverride);
 }
 
-
-/** ข้อความขอรีวิวพร้อมปุ่ม 1-5 ดาว (postback data = plasom_review:<รหัสใบงาน>:<ดาว>) */
 export function buildReviewRequestMessage(trackingCode: string): BotnoiOutgoingMessage {
   return {
     type: "quick_reply",
     text: `งานซ่อมรหัส ${trackingCode} เสร็จเรียบร้อยแล้วครับ 🙏\nรบกวนให้คะแนนความพึงพอใจกับบริการครั้งนี้ด้วยครับ`,
-    quick_reply_choices: [5, 4, 3, 2, 1].map((star) => ({
+    quick_reply_choices: [1, 2, 3, 4, 5].map((star) => ({
       type: "postback" as const,
       label: `${"⭐".repeat(star)} ${star}`,
       data: `${REVIEW_POSTBACK_PREFIX}:${trackingCode}:${star}`,
@@ -112,8 +164,10 @@ export function buildReviewRequestMessage(trackingCode: string): BotnoiOutgoingM
   };
 }
 
-/** ขอบคุณที่ให้ดาว + ชวนเขียนคำติชม (มีปุ่มข้ามได้) */
-export function buildCommentRequestMessage(trackingCode: string, rating: number): BotnoiOutgoingMessage {
+export function buildCommentRequestMessage(
+  trackingCode: string,
+  rating: number
+): BotnoiOutgoingMessage {
   return {
     type: "quick_reply",
     text:

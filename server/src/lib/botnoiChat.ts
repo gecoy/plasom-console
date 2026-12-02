@@ -2,18 +2,16 @@ import { MessageSender, Prisma, TicketStatus } from "@prisma/client";
 import { prisma } from "./prisma";
 import {
   buildReviewRequestMessage,
+  decryptProjectBotnoiToken,
+  extractBotnoiBotId,
   isBotnoiConfigured,
   pushMessages,
 } from "../services/botnoi.service";
 
-// ===========================
-// ผูกห้องแชท Botnoi เข้ากับใบงาน + ย้ายแชทที่พักไว้เข้าตาราง Message
-// ===========================
-
-const PHONE_LOOKBACK_MS = 3 * 60 * 60 * 1000; // หาเบอร์ในแชทย้อนหลัง 3 ชม.
-const ACTIVE_FALLBACK_MS = 15 * 60 * 1000; // ถ้าไม่มีเบอร์ ใช้ห้องที่คุยอยู่ห้องเดียวใน 15 นาที
-const MOVE_LOOKBACK_MS = 24 * 60 * 60 * 1000; // ย้ายแชทย้อนหลังไม่เกิน 24 ชม.
-const BUFFER_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // ลบแชทพักที่ไม่ได้ผูกเกิน 7 วัน
+const PHONE_LOOKBACK_MS = 3 * 60 * 60 * 1000;
+const ACTIVE_FALLBACK_MS = 15 * 60 * 1000;
+const MOVE_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+const BUFFER_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 type LinkableTicket = {
   id: string;
@@ -21,14 +19,12 @@ type LinkableTicket = {
   extraFields: Prisma.JsonValue;
 };
 
-/** หา source_id (ห้องแชทลูกค้า) ที่น่าจะเป็นเจ้าของใบงานนี้ */
 export async function findSourceForTicket(
   projectId: string,
   ticket: LinkableTicket,
   hasRealPhone: boolean,
   now = new Date()
 ): Promise<{ sourceId: string; channel: string } | null> {
-  // 1. บอทส่ง source id มาเองใน extra_fields
   const extra = (ticket.extraFields ?? {}) as Record<string, unknown>;
   const explicit = typeof extra.botnoi_source_id === "string" ? extra.botnoi_source_id.trim() : "";
   if (explicit) {
@@ -40,8 +36,6 @@ export async function findSourceForTicket(
     return { sourceId: explicit, channel: known?.channel ?? "line" };
   }
 
-  // 2. ลูกค้าพิมพ์เบอร์เดียวกับในใบงานไว้ในแชท
-  //    ดูทั้งแชทที่พักไว้ และแชทที่ถูกบันทึกเข้าใบงานเก่าของลูกค้าคนเดิม (ลูกค้าที่มีใบงานเปิดอยู่แล้วแจ้งซ่อมเพิ่ม)
   if (hasRealPhone) {
     const since = new Date(now.getTime() - PHONE_LOOKBACK_MS);
     const [buffered, attached] = await Promise.all([
@@ -78,7 +72,6 @@ export async function findSourceForTicket(
     const hit = candidates.find((c) => c.text.replace(/\D/g, "").includes(ticket.customerPhone));
     if (hit) return { sourceId: hit.sourceId, channel: hit.channel };
 
-    // 2b. ลูกค้าเบอร์เดียวกันเคยแจ้งซ่อมผ่านบอทมาก่อน -> ห้องแชทเดิม
     const previous = await prisma.ticket.findFirst({
       where: {
         projectId,
@@ -94,7 +87,6 @@ export async function findSourceForTicket(
     }
   }
 
-  // 3. มีลูกค้าคุยกับบอทอยู่ห้องเดียวในช่วงนี้ (ถ้ามีหลายห้องจะไม่เดา กันผูกผิดคน)
   const activeSince = new Date(now.getTime() - ACTIVE_FALLBACK_MS);
   const [activeBuffered, activeAttached] = await Promise.all([
     prisma.botnoiChatEvent.findMany({
@@ -126,7 +118,6 @@ export async function findSourceForTicket(
   return null;
 }
 
-/** ผูกใบงานกับห้องแชท แล้วย้ายแชทที่พักไว้เข้าใบงาน คืนจำนวนข้อความที่ย้าย */
 export async function linkBotnoiChatToTicket(
   projectId: string,
   ticket: LinkableTicket,
@@ -175,15 +166,56 @@ export async function linkBotnoiChatToTicket(
       },
     });
 
-    return buffered.length;
+    // กรณีลูกค้าใช้ LINE เดิมแจ้งซ่อมใบที่ 2 ต่อจากใบแรก: ย้ายบทสนทนารอบใหม่จากท้ายใบงานก่อนหน้าเข้ามาใบงานใหม่
+    let movedFromPrevTicket = 0;
+    if (
+      typeof tx.ticket?.findFirst === "function" &&
+      typeof tx.message?.updateMany === "function"
+    ) {
+      const prevTicket = await tx.ticket.findFirst({
+        where: {
+          projectId,
+          botnoiSourceId: source.sourceId,
+          id: { not: ticket.id },
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, createdAt: true },
+      });
+
+      if (prevTicket) {
+        const prevConfirmMsg =
+          typeof tx.message?.findFirst === "function"
+            ? await tx.message.findFirst({
+                where: {
+                  ticketId: prevTicket.id,
+                  sender: MessageSender.BOT,
+                  text: { contains: "CC-" },
+                },
+                orderBy: { createdAt: "asc" },
+                select: { createdAt: true },
+              })
+            : null;
+
+        const splitAfter = prevConfirmMsg
+          ? new Date(prevConfirmMsg.createdAt.getTime() + 2000)
+          : new Date(prevTicket.createdAt.getTime() + 15000);
+
+        const relinked = await tx.message.updateMany({
+          where: {
+            ticketId: prevTicket.id,
+            createdAt: { gt: splitAfter, lte: new Date(now.getTime() + 5000) },
+          },
+          data: { ticketId: ticket.id },
+        });
+        movedFromPrevTicket = relinked?.count ?? 0;
+      }
+    }
+
+    return buffered.length + movedFromPrevTicket;
   });
 
   return { sourceId: source.sourceId, moved };
 }
-
-// ===========================
-// ส่งข้อความขอรีวิวหลังปิดงาน
-// ===========================
 
 export type ReviewRequestResult =
   | "sent"
@@ -194,8 +226,6 @@ export type ReviewRequestResult =
   | "already_reviewed";
 
 export async function requestReviewForTicket(ticketId: string): Promise<ReviewRequestResult> {
-  if (!isBotnoiConfigured()) return "not_configured";
-
   const ticket = await prisma.ticket.findUnique({
     where: { id: ticketId },
     select: {
@@ -209,23 +239,31 @@ export async function requestReviewForTicket(ticketId: string): Promise<ReviewRe
       project: { select: { botnoiBotId: true, features: true } },
     },
   });
+
+  const projectToken = decryptProjectBotnoiToken(ticket?.project?.features);
+  if (!projectToken && !isBotnoiConfigured()) return "not_configured";
+
   if (!ticket || ticket.status !== TicketStatus.COMPLETED) return "no_chat";
   if (ticket.review) return "already_reviewed";
   if (ticket.reviewRequestedAt) return "already_requested";
-  if (!ticket.botnoiSourceId || !ticket.project?.botnoiBotId) return "no_chat";
+  const cleanBotId = extractBotnoiBotId(ticket.project?.botnoiBotId);
+  if (!ticket.botnoiSourceId || !cleanBotId) return "no_chat";
 
-  const features = (ticket.project.features ?? {}) as Record<string, unknown>;
+  const features = (ticket.project?.features ?? {}) as Record<string, unknown>;
   if (features.collectCsat === false) return "disabled";
 
-  await pushMessages(
-    ticket.project.botnoiBotId,
-    {
-      source_channel: ticket.botnoiChannel || "line",
-      source_type: "user",
-      source_id: ticket.botnoiSourceId,
-    },
-    [buildReviewRequestMessage(ticket.trackingCode)]
-  );
+  const targetSource = {
+    source_channel: ticket.botnoiChannel || "line",
+    source_type: "user",
+    source_id: ticket.botnoiSourceId,
+  };
+  const payload = [buildReviewRequestMessage(ticket.trackingCode)];
+
+  if (projectToken) {
+    await pushMessages(cleanBotId, targetSource, payload, projectToken);
+  } else {
+    await pushMessages(cleanBotId, targetSource, payload);
+  }
 
   await prisma.ticket.update({
     where: { id: ticket.id },

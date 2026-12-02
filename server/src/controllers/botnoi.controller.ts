@@ -6,6 +6,9 @@ import { prisma } from "../lib/prisma";
 import {
   BotnoiApiError,
   buildCommentRequestMessage,
+  decryptProjectBotnoiToken,
+  encryptProjectBotnoiToken,
+  extractBotnoiBotId,
   isBotnoiConfigured,
   listMyBots,
   pushMessages,
@@ -13,19 +16,11 @@ import {
   REVIEW_SKIP_COMMENT_PREFIX,
 } from "../services/botnoi.service";
 
-
-// ===========================
-// POST /api/botnoi/events?token=<BOTNOI_EVENT_TOKEN>
-// ตั้งเป็น "Event Subscribe URL" ใน Provider console ของ Botnoi
-// รับ incoming_msg (ลูกค้าพิมพ์) และ msg_out (บอท/แอดมินตอบ) -> เก็บเป็นประวัติแชท
-// และรับคะแนนรีวิวจากปุ่ม 1-5 ดาวที่ระบบส่งไปตอนปิดงาน
-// ===========================
-
-const ATTACH_COMPLETED_WINDOW_MS = 24 * 60 * 60 * 1000; // หลังปิดงาน 24 ชม. ยังเก็บแชทเข้าใบงานเดิม
-const REVIEW_WINDOW_MS = 14 * 24 * 60 * 60 * 1000; // รับคะแนนแบบพิมพ์ตัวเลขภายใน 14 วัน
-const COMMENT_WINDOW_MS = 30 * 60 * 1000; // รอคำติชมหลังให้ดาวไม่เกิน 30 นาที
+const ATTACH_COMPLETED_WINDOW_MS = 24 * 60 * 60 * 1000;
+const REVIEW_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const COMMENT_WINDOW_MS = 30 * 60 * 1000;
 const COMMENT_MAX_LENGTH = 1000;
-const BUFFER_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // แชทพักที่ไม่เคยเปิดใบงาน เก็บไม่เกิน 7 วัน
+const BUFFER_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 type BotnoiMessageObject = {
   mid?: string;
@@ -46,7 +41,7 @@ type BotnoiEvent = {
   [extra: string]: unknown;
   bot_id?: string;
   chat_room_source?: BotnoiSourceObject;
-  source?: BotnoiSourceObject; // บางช่องทาง (เช่น line_modular) อาจส่งเป็น source แทน
+  source?: BotnoiSourceObject;
   sender?: { sender_type?: string; display_name?: string };
   message?: BotnoiMessageObject | BotnoiMessageObject[] | string;
   messages?: BotnoiMessageObject[] | BotnoiMessageObject | string;
@@ -62,7 +57,6 @@ function isOutgoing(event: BotnoiEvent): boolean {
 
 const SHAPE_VALUE_KEYS = new Set(["event_type", "sender_type", "source_type", "source_channel", "type"]);
 
-/** โครงสร้าง JSON แบบไม่มีค่าจริง (เก็บค่าเฉพาะฟิลด์ประเภท เช่น event_type) กันข้อมูลลูกค้ารั่ว */
 export function describeShape(value: unknown, key = "", depth = 0): unknown {
   if (value === null || value === undefined) return null;
   if (Array.isArray(value)) {
@@ -83,12 +77,10 @@ export function describeShape(value: unknown, key = "", depth = 0): unknown {
   return typeof value;
 }
 
-/** จดโครงสร้าง event ลงฐานข้อมูล (ไว้ตรวจรูปแบบ event จริงของ Botnoi) ไม่ให้ล้มการทำงานหลัก */
 async function logEventShape(event: BotnoiEvent, outcome: string): Promise<void> {
   try {
     const shape = describeShape(event) as object;
     console.log("[botnoi-event]", outcome, JSON.stringify(shape));
-    // จดลงฐานข้อมูลเฉพาะ event ที่ถูกข้าม (ไว้ตรวจรูปแบบผิดปกติ) ไม่เพิ่มงานให้ทุกข้อความแชท
     if (outcome.startsWith("stored")) return;
     await prisma.botnoiEventLog.create({ data: { outcome, shape } });
     await prisma.botnoiEventLog.deleteMany({
@@ -146,7 +138,6 @@ function projectSignatureMatches(projectId: string, suppliedSig?: string | null)
   return crypto.timingSafeEqual(a, b);
 }
 
-
 export function parseReviewPostback(data: string | null | undefined) {
   if (!data) return null;
   const [prefix, trackingCode, star] = data.split(":");
@@ -162,11 +153,10 @@ export function parseReviewSkip(data: string | null | undefined): string | null 
   return prefix === REVIEW_SKIP_COMMENT_PREFIX && trackingCode ? trackingCode : null;
 }
 
-/** รับเฉพาะข้อความที่เป็นคะแนนล้วน ๆ เช่น "5", "4 ดาว", "⭐⭐⭐" */
 export function parseTypedRating(text: string): number | null {
   const t = text.trim();
   const numeric = t.match(/^([1-5])\s*(ดาว|คะแนน|⭐)?$/);
-  if (numeric) return Number(numeric[1]);
+  if (numeric) return Number(numeric);
   const stars = t.match(/^(⭐|★){1,5}$/u);
   if (stars) return Array.from(t).length;
   return null;
@@ -205,7 +195,6 @@ export function parseBotnoiEvent(event: BotnoiEvent, now = new Date()): ParsedCh
     return [];
   }
 
-  // Botnoi ใช้ mid เดียวกับข้อความลูกค้าที่บอทตอบกลับ จึงต้องแยก key ของข้อความขาออก ไม่ให้ชนกันตอนกันบันทึกซ้ำ
   const outgoing = sender !== MessageSender.CUSTOMER;
   return items
     .map((m, index) => ({
@@ -227,7 +216,7 @@ async function saveReview(
   projectId: string,
   ticket: { id: string; customerName: string; trackingCode: string },
   rating: number,
-  source: { botId: string; sourceId: string; channel: string }
+  source: { botId: string; sourceId: string; channel: string; tokenOverride?: string }
 ): Promise<boolean> {
   const existing = await prisma.review.findUnique({ where: { ticketId: ticket.id } });
   if (existing) return false;
@@ -244,11 +233,17 @@ async function saveReview(
   });
 
   try {
-    await pushMessages(
-      source.botId,
-      { source_channel: source.channel, source_type: "user", source_id: source.sourceId },
-      [buildCommentRequestMessage(ticket.trackingCode, rating)]
-    );
+    const dest = {
+      source_channel: source.channel,
+      source_type: "user",
+      source_id: source.sourceId,
+    };
+    const msg = [buildCommentRequestMessage(ticket.trackingCode, rating)];
+    if (source.tokenOverride) {
+      await pushMessages(source.botId, dest, msg, source.tokenOverride);
+    } else {
+      await pushMessages(source.botId, dest, msg);
+    }
   } catch (err) {
     console.error("⚠️ [Botnoi] ส่งข้อความชวนเขียนคำติชมไม่สำเร็จ:", (err as Error).message);
   }
@@ -256,28 +251,30 @@ async function saveReview(
 }
 
 async function replyQuietly(
-  source: { botId: string; sourceId: string; channel: string },
+  source: { botId: string; sourceId: string; channel: string; tokenOverride?: string },
   text: string
 ): Promise<void> {
   try {
-    await pushMessages(
-      source.botId,
-      { source_channel: source.channel, source_type: "user", source_id: source.sourceId },
-      [{ type: "text", text }]
-    );
+    const dest = {
+      source_channel: source.channel,
+      source_type: "user",
+      source_id: source.sourceId,
+    };
+    const msg = [{ type: "text" as const, text }];
+    if (source.tokenOverride) {
+      await pushMessages(source.botId, dest, msg, source.tokenOverride);
+    } else {
+      await pushMessages(source.botId, dest, msg);
+    }
   } catch (err) {
     console.error("⚠️ [Botnoi] ส่งข้อความตอบกลับไม่สำเร็จ:", (err as Error).message);
   }
 }
 
-/**
- * ลูกค้าเพิ่งให้ดาว แล้วพิมพ์ข้อความถัดมา (ภายใน 30 นาที) = คำติชม
- * หรือกดปุ่ม "ไม่มีครับ" = ไม่รอคำติชมแล้ว
- */
 async function handleReviewComment(
   projectId: string,
   message: ParsedChatMessage,
-  source: { botId: string; sourceId: string; channel: string },
+  source: { botId: string; sourceId: string; channel: string; tokenOverride?: string },
   now: Date
 ): Promise<"saved" | "skipped" | null> {
   const skipCode = parseReviewSkip(message.postbackData);
@@ -302,7 +299,6 @@ async function handleReviewComment(
     return "skipped";
   }
 
-  // ไม่นับปุ่มอื่น ๆ / สติกเกอร์ / รูปภาพ เป็นคำติชม
   if (message.postbackData || message.text.startsWith("[")) return null;
   const comment = message.text.trim().slice(0, COMMENT_MAX_LENGTH);
   if (!comment) return null;
@@ -328,7 +324,7 @@ export async function handleBotnoiEvent(
 
     if (scopedProjectId || suppliedSig) {
       if (!scopedProjectId || !projectSignatureMatches(scopedProjectId, suppliedSig)) {
-        res.status(401).json({ success: false, error: "Invalid Botnoi event signature" });
+        res.status(401).json({ success: false, error: "token ไม่ถูกต้อง" });
         return;
       }
     } else {
@@ -337,9 +333,7 @@ export async function handleBotnoiEvent(
         return;
       }
       const supplied =
-        typeof req.query.token === "string"
-          ? req.query.token
-          : req.header("x-botnoi-event-token") ?? req.header("x-botnoi-token");
+        (req.query.token as string | undefined) ?? req.header("x-botnoi-event-token");
       if (!tokenMatches(supplied)) {
         res.status(401).json({ success: false, error: "token ไม่ถูกต้อง" });
         return;
@@ -347,13 +341,12 @@ export async function handleBotnoiEvent(
     }
 
     const event = (req.body ?? {}) as BotnoiEvent;
-    const botId = event.bot_id;
+    const botId = event.bot_id ? extractBotnoiBotId(String(event.bot_id)) : undefined;
     const source = event.chat_room_source ?? event.source;
     const sourceId = source?.source_id;
     const channel = source?.source_channel || "line";
     const sourceType = source?.source_type || "user";
 
-    // ตอบ 200 กับ event ที่ไม่เกี่ยวข้อง เพื่อไม่ให้ Botnoi มองว่าส่งไม่สำเร็จ
     if (!sourceId || sourceType !== "user") {
       await logEventShape(event, "unsupported_source");
       res.json({ success: true, ignored: "unsupported_source" });
@@ -367,38 +360,58 @@ export async function handleBotnoiEvent(
       return;
     }
 
-    // หาร้านจาก bot_id ก่อน (ล็อก scopedProjectId ด้วยถ้าส่งมา) ถ้า event ไม่มี bot_id ค่อยหาจากห้องแชทที่เคยผูกไว้
-    let project: { id: string } | null = botId
-      ? await prisma.project.findFirst({
-          where: scopedProjectId
-            ? { id: scopedProjectId, botnoiBotId: botId }
-            : { botnoiBotId: botId },
+    let project: { id: string; features?: unknown } | null = null;
+    if (scopedProjectId) {
+      project = await prisma.project.findFirst({
+        where: botId
+          ? {
+              id: scopedProjectId,
+              OR: [{ botnoiBotId: botId }, { botnoiBotId: { contains: botId } }],
+            }
+          : { id: scopedProjectId },
+        select: { id: true, features: true },
+      });
+    } else if (botId) {
+      project = await prisma.project.findFirst({
+        where: { botnoiBotId: botId },
+        select: { id: true },
+      });
+      if (!project) {
+        project = await prisma.project.findFirst({
+          where: { botnoiBotId: { contains: botId } },
           select: { id: true },
-        })
-      : null;
+        });
+      }
+    }
+
     let resolvedBotId = botId;
     if (!project) {
       const known =
-        (await prisma.ticket.findFirst({
-          where: {
-            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
-            botnoiSourceId: sourceId,
-          },
-          select: { project: { select: { id: true, botnoiBotId: true } } },
-          orderBy: { createdAt: "desc" },
-        }))?.project ??
-        (await prisma.botnoiChatEvent.findFirst({
-          where: {
-            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
-            sourceId,
-          },
-          select: { project: { select: { id: true, botnoiBotId: true } } },
-          orderBy: { sentAt: "desc" },
-        }))?.project ??
+        (
+          await prisma.ticket.findFirst({
+            where: {
+              botnoiSourceId: sourceId,
+              ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            },
+            select: { project: { select: { id: true, botnoiBotId: true, features: true } } },
+            orderBy: { createdAt: "desc" },
+          })
+        )?.project ??
+        (
+          await prisma.botnoiChatEvent.findFirst({
+            where: {
+              sourceId,
+              ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            },
+            select: { project: { select: { id: true, botnoiBotId: true, features: true } } },
+            orderBy: { sentAt: "desc" },
+          })
+        )?.project ??
         null;
-      if (known && (!botId || known.botnoiBotId === botId)) {
-        project = { id: known.id };
-        resolvedBotId = known.botnoiBotId ?? botId;
+      const knownBotId = extractBotnoiBotId(known?.botnoiBotId);
+      if (known && (!botId || knownBotId === botId)) {
+        project = { id: known.id, features: known.features };
+        resolvedBotId = knownBotId || botId;
       }
     }
     if (!project) {
@@ -413,6 +426,15 @@ export async function handleBotnoiEvent(
     let reviewSaved = false;
     let commentResult: "saved" | "skipped" | null = null;
     if (messages[0].sender === MessageSender.CUSTOMER) {
+      let projectToken = decryptProjectBotnoiToken(project.features);
+      if (!projectToken && project.features === undefined) {
+        const pWithFeatures = await prisma.project.findUnique({
+          where: { id: projectId },
+          select: { features: true },
+        });
+        projectToken = decryptProjectBotnoiToken(pWithFeatures?.features);
+      }
+
       const fromButton = parseReviewPostback(messages[0].postbackData);
       const typed = fromButton ? null : parseTypedRating(messages[0].text);
 
@@ -431,6 +453,7 @@ export async function handleBotnoiEvent(
             botId: resolvedBotId ?? "",
             sourceId,
             channel,
+            tokenOverride: projectToken,
           });
         }
       } else if (typed !== null) {
@@ -446,7 +469,12 @@ export async function handleBotnoiEvent(
           orderBy: { reviewRequestedAt: "desc" },
         });
         if (ticket) {
-          reviewSaved = await saveReview(projectId, ticket, typed, { botId: resolvedBotId ?? "", sourceId, channel });
+          reviewSaved = await saveReview(projectId, ticket, typed, {
+            botId: resolvedBotId ?? "",
+            sourceId,
+            channel,
+            tokenOverride: projectToken,
+          });
         }
       }
 
@@ -454,7 +482,12 @@ export async function handleBotnoiEvent(
         commentResult = await handleReviewComment(
           projectId,
           messages[0],
-          { botId: resolvedBotId ?? "", sourceId, channel },
+          {
+            botId: resolvedBotId ?? "",
+            sourceId,
+            channel,
+            tokenOverride: projectToken,
+          },
           now
         );
       }
@@ -474,7 +507,6 @@ export async function handleBotnoiEvent(
         : null;
 
     if (attachTo) {
-      // แอดมินบันทึกข้อความทันทีหลัง push สำเร็จ; ข้าม webhook echo ที่ตรงกับข้อความเดิม
       const messagesToStore: typeof messages = [];
       for (const message of messages) {
         if (message.sender !== MessageSender.CUSTOMER) {
@@ -524,7 +556,6 @@ export async function handleBotnoiEvent(
         })),
         skipDuplicates: true,
       });
-      // ลบแชทพักเก่าของร้านนี้ที่ไม่เคยกลายเป็นใบงาน (ไม่เก็บข้อมูลลูกค้าไว้นานเกินจำเป็น)
       await prisma.botnoiChatEvent.deleteMany({
         where: { projectId, sentAt: { lt: new Date(now.getTime() - BUFFER_RETENTION_MS) } },
       });
@@ -551,7 +582,6 @@ function canUseServerBotnoiToken(req: AuthRequest): boolean {
   return Boolean(ownerPhone && userPhone && ownerPhone === userPhone);
 }
 
-/** GET /api/botnoi/bots — ดึงรายชื่อบอทแบบแยกบัญชีใครบัญชีมัน (Multi-tenant SaaS) */
 export async function getBotnoiBots(
   req: AuthRequest,
   res: Response,
@@ -561,7 +591,6 @@ export async function getBotnoiBots(
     const suppliedToken = req.header("x-botnoi-token")?.trim() || "";
     const isUserScoped = req.header("x-botnoi-scope") === "user";
 
-    // 1. ผู้ใช้ส่ง Token ของบัญชี Botnoi ร้านตัวเองมา -> ดึงเฉพาะบอทของบัญชีนั้น
     if (suppliedToken) {
       if (suppliedToken.length > 2048 || /\s/.test(suppliedToken)) {
         res.status(400).json({
@@ -575,7 +604,6 @@ export async function getBotnoiBots(
       return;
     }
 
-    // 2. เรียกจากหน้าเว็บแบบแยกผู้ใช้ แต่ไม่ได้แนบ Token มาเอง -> อนุญาตเฉพาะเจ้าของระบบ
     if (isUserScoped && !canUseServerBotnoiToken(req)) {
       res.json({
         success: true,
@@ -586,7 +614,6 @@ export async function getBotnoiBots(
       return;
     }
 
-    // 3. เจ้าของระบบ (หรือชุดทดสอบอัตโนมัติเดิม) ดึงผ่าน Token กลางของเซิร์ฟเวอร์
     if (!isBotnoiConfigured()) {
       res.status(503).json({
         success: false,
@@ -599,9 +626,8 @@ export async function getBotnoiBots(
 
     const bots = await listMyBots();
     res.json({ success: true, configured: true, source: "server_env", data: bots });
-    } catch (err) {
+  } catch (err) {
     if (err instanceof BotnoiApiError && (err.status === 401 || err.status === 403)) {
-      // ใช้ 422 แทน 401 เพื่อไม่ให้ Axios ฝั่งหน้าเว็บเข้าใจผิดว่า JWT หมดอายุแล้วเด้งไปหน้า Login
       res.status(422).json({
         success: false,
         error: "Botnoi Token ไม่ถูกต้องหรือยังไม่ได้เปิดสิทธิการเข้าถึง กรุณาตรวจสอบ Token อีกครั้ง",
@@ -612,8 +638,7 @@ export async function getBotnoiBots(
   }
 }
 
-
-/** POST /api/botnoi/projects/:projectId/reply — ส่งข้อความแอดมินไปยังห้องลูกค้า */
+/** POST /api/botnoi/projects/:projectId/reply — ส่งข้อความแอดมินไปยังห้องลูกค้า (รองรับ Token ประจำร้านลูกค้า) */
 export async function sendBotnoiProjectReply(
   req: AuthRequest,
   res: Response,
@@ -634,20 +659,31 @@ export async function sendBotnoiProjectReply(
       res.status(400).json({ success: false, error: "กรุณาระบุ ticketId และข้อความไม่เกิน 1,000 ตัวอักษร" });
       return;
     }
-    if (!isBotnoiConfigured()) {
-      res.status(503).json({ success: false, error: "ยังไม่ได้ตั้งค่า Botnoi API" });
-      return;
-    }
 
     const project = await prisma.project.findFirst({
       where: { id: projectId, ownerId: userId },
-      select: { id: true, botnoiBotId: true },
+      select: { id: true, botnoiBotId: true, features: true },
     });
     if (!project) {
+      if (!isBotnoiConfigured()) {
+        res.status(503).json({ success: false, error: "ยังไม่ได้ตั้งค่า Botnoi API" });
+        return;
+      }
       res.status(404).json({ success: false, error: "ไม่พบโปรเจกต์หรือคุณไม่มีสิทธิ์เข้าถึง" });
       return;
     }
-    if (!project.botnoiBotId?.trim()) {
+
+    const projectToken = decryptProjectBotnoiToken(project.features);
+    if (!projectToken && !isBotnoiConfigured()) {
+      res.status(503).json({
+        success: false,
+        error: "ยังไม่ได้ผูก Provider Token ของร้านนี้ (ตั้งค่าได้ที่แท็บคู่มือเชื่อม AI ส่วนที่ 3)",
+      });
+      return;
+    }
+
+    const cleanBotId = extractBotnoiBotId(project.botnoiBotId);
+    if (!cleanBotId) {
       res.status(400).json({ success: false, error: "โปรเจกต์นี้ยังไม่ได้ผูก Botnoi Bot" });
       return;
     }
@@ -661,15 +697,17 @@ export async function sendBotnoiProjectReply(
       return;
     }
 
-    await pushMessages(
-      project.botnoiBotId,
-      {
-        source_channel: ticket.botnoiChannel || "line",
-        source_type: "user",
-        source_id: ticket.botnoiSourceId,
-      },
-      [{ type: "text", text }]
-    );
+    const dest = {
+      source_channel: ticket.botnoiChannel || "line",
+      source_type: "user",
+      source_id: ticket.botnoiSourceId,
+    };
+    const payload = [{ type: "text" as const, text }];
+    if (projectToken) {
+      await pushMessages(cleanBotId, dest, payload, projectToken);
+    } else {
+      await pushMessages(cleanBotId, dest, payload);
+    }
 
     const message = await prisma.message.create({
       data: {
@@ -687,7 +725,7 @@ export async function sendBotnoiProjectReply(
   }
 }
 
-/** GET /api/botnoi/projects/:projectId/event-url — สร้าง Event Subscribe URL เฉพาะร้านให้ลูกค้านำไปผูกใน Provider ของตัวเอง */
+/** GET /api/botnoi/projects/:projectId/event-url */
 export async function getProjectBotnoiEventUrl(
   req: AuthRequest,
   res: Response,
@@ -721,7 +759,11 @@ export async function getProjectBotnoiEventUrl(
     const host = (req.header("x-forwarded-host") || req.get("host") || "")
       .split(",")[0]
       .trim();
-    const baseUrl = (process.env.PUBLIC_API_URL || `${proto}://${host}`).replace(/\/$/, "");
+    const defaultVercelApiUrl = "https://plasom-console-api.vercel.app";
+    const baseUrl = (
+      process.env.PUBLIC_API_URL ||
+      (process.env.VERCEL ? defaultVercelApiUrl : `${proto}://${host}`)
+    ).replace(/\/$/, "");
     const query = `projectId=${encodeURIComponent(project.id)}&sig=${encodeURIComponent(sig)}`;
 
     res.json({
@@ -729,9 +771,81 @@ export async function getProjectBotnoiEventUrl(
       data: {
         eventPath: `/botnoi/events?${query}`,
         eventSubscribeUrl: `${baseUrl}/api/botnoi/events?${query}`,
+        webhookUrl: `${baseUrl}/api/webhooks/${project.id}`,
+        hasProviderToken: Boolean(decryptProjectBotnoiToken(project.features)),
       },
     });
   } catch (err) {
+    next(err);
+  }
+}
+
+/** PUT /api/botnoi/projects/:projectId/provider-token — ผูก Token ของ Provider ร้านลูกค้าเพื่อส่งปุ่มให้ดาว 1-5 ดาวและตอบแชทแอดมิน */
+export async function saveProjectBotnoiToken(
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, error: "กรุณาเข้าสู่ระบบ" });
+      return;
+    }
+    const { projectId } = req.params;
+    const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+    if (!rawToken || rawToken.length > 2048 || /\s/.test(rawToken)) {
+      res.status(400).json({
+        success: false,
+        error: "กรุณาวาง Token จากแท็บสิทธิการเข้าถึงของ Provider ให้ถูกต้อง (ห้ามมีช่องว่าง)",
+      });
+      return;
+    }
+
+    const project = await prisma.project.findUnique({ where: { id: projectId } });
+    if (!project) {
+      res.status(404).json({ success: false, error: "ไม่พบโปรเจกต์" });
+      return;
+    }
+    if (project.ownerId !== req.user.id && req.user.role !== "ADMIN") {
+      res.status(403).json({ success: false, error: "ไม่มีสิทธิ์แก้ไขโปรเจกต์นี้" });
+      return;
+    }
+
+    // ทดสอบ Token กับ Botnoi จริงทันทีเพื่อให้มั่นใจว่าใช้งานได้
+    await listMyBots(rawToken);
+
+    const existingFeatures =
+      project.features && typeof project.features === "object" && !Array.isArray(project.features)
+        ? (project.features as Record<string, unknown>)
+        : {};
+    const encryptedToken = encryptProjectBotnoiToken(rawToken);
+    const cleanedBotId = project.botnoiBotId
+      ? extractBotnoiBotId(project.botnoiBotId)
+      : project.botnoiBotId;
+
+    await prisma.project.update({
+      where: { id: project.id },
+      data: {
+        botnoiBotId: cleanedBotId,
+        features: {
+          ...existingFeatures,
+          botnoiTokenEnc: encryptedToken,
+        },
+      },
+    });
+
+    res.json({
+      success: true,
+      data: { hasProviderToken: true, botnoiBotId: cleanedBotId },
+    });
+  } catch (err) {
+    if (err instanceof BotnoiApiError && (err.status === 401 || err.status === 403)) {
+      res.status(422).json({
+        success: false,
+        error: "Token ไม่ถูกต้อง หรือยังไม่ได้เปิดสวิตช์ในแท็บ APIs ของ Provider บน developers.botnoi.ai",
+      });
+      return;
+    }
     next(err);
   }
 }

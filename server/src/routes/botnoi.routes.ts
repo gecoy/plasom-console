@@ -5,6 +5,7 @@ import {
   getBotnoiBots,
   getProjectBotnoiEventUrl,
   handleBotnoiEvent,
+  saveProjectBotnoiToken,
   sendBotnoiProjectReply,
 } from "../controllers/botnoi.controller";
 
@@ -31,6 +32,12 @@ botnoiRouter.get(
   authRequired,
   botnoiApiLimiter,
   getProjectBotnoiEventUrl
+);
+botnoiRouter.put(
+  "/projects/:projectId/provider-token",
+  authRequired,
+  botnoiApiLimiter,
+  saveProjectBotnoiToken
 );
 botnoiRouter.post(
   "/projects/:projectId/reply",
