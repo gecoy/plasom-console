@@ -63,7 +63,6 @@ import {
   type TechnicianItem,
 } from '../mockConsoleData';
 import {
-  fetchProjectTicketsApi,
   fetchProjectTechniciansApi,
   fetchTicketMessagesApi,
   createManualTicketInDb,
@@ -74,6 +73,7 @@ import {
   readCachedTickets,
   readCachedTechnicians,
 } from '../consoleApi';
+import api from '../../lib/api';
 
 interface Props {
   project: ProjectItem;
@@ -216,6 +216,42 @@ function getTodayLocalDateStr(): string {
 function getChannelLabel(channel: string): string {
   if (channel === 'Walk-in') return 'หน้าร้าน / โทรศัพท์';
   return channel;
+}
+
+// API ใบงานแบ่งหน้า (ค่าเริ่มต้น 25 ใบ สูงสุด 100 ใบ/หน้า) จึงต้องดึงต่อกันจนครบทุกใบ
+const TICKET_PAGE_SIZE = 100;
+const TICKET_MAX_PAGES = 50; // กันวนไม่จบ (สูงสุด 5,000 ใบ)
+
+async function fetchAllProjectTickets(projectId: string): Promise<any[]> {
+  const all: any[] = [];
+  for (let page = 1; page <= TICKET_MAX_PAGES; page++) {
+    const res = await api.get(`/projects/${projectId}/tickets`, {
+      params: { page, limit: TICKET_PAGE_SIZE },
+    });
+    const payload = res.data?.data;
+    const list: any[] = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.tickets)
+      ? payload.tickets
+      : [];
+    all.push(...list);
+    const total = Number(res.data?.total);
+    if (list.length < TICKET_PAGE_SIZE || (Number.isFinite(total) && all.length >= total)) break;
+  }
+  // ตัดใบซ้ำ (กรณีมีใบงานใหม่เข้ามาระหว่างโหลดทำให้ข้อมูลเลื่อนหน้า)
+  const seen = new Set<string>();
+  const unique = all.filter((t) => {
+    const id = String(t?.id ?? '');
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  try {
+    localStorage.setItem(`plasom_tickets_cache_${projectId}`, JSON.stringify(unique));
+  } catch {
+    // พื้นที่ localStorage เต็ม: ข้ามการเก็บ cache
+  }
+  return unique;
 }
 
 // ===== ก้อน 3: รายการค่าใช้จ่าย / SLA / Kanban / พอร์ทัลช่าง =====
@@ -902,7 +938,7 @@ export function TicketsTab({ project }: Props) {
     const myLoad = ++liveLoadId.current;
     try {
       const [rawTickets, rawTechs] = await Promise.all([
-        fetchProjectTicketsApi(project.id),
+        fetchAllProjectTickets(project.id),
         fetchProjectTechniciansApi(project.id),
       ]);
       if (myLoad !== liveLoadId.current) return;
