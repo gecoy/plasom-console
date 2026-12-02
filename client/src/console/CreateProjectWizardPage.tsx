@@ -754,7 +754,7 @@ export function CreateProjectWizardPage() {
                     type="button"
                     onClick={() => navigate(`/projects/${createdResult.projectId}`)}
                     disabled={!hasCopiedSecret && !confirmSavedSecret}
-                    className="px-6 py-2.5 rounded-xl bg-orange-500 text-white text-sm font-semibold hover:bg-orange-600 cursor-pointer"
+                    className="px-6 py-2.5 rounded-xl bg-orange-500 text-white text-sm font-semibold hover:bg-orange-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-orange-500"
                   >
                     เข้าสู่ Dashboard ของร้านนี้ →
                   </button>

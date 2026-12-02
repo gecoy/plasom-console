@@ -37,16 +37,27 @@ import {
   createProjectTechnicianApi,
   updateProjectTechnicianApi,
   deleteProjectTechnicianApi,
-  deleteProjectApi,
   getApiErrorMessage,
   rotateWebhookSecretApi,
   readCachedTickets,
-  fetchProjectTicketsApi,
   updateProjectApi,
 } from '../consoleApi';
 import { BotnoiBotPicker } from '../BotnoiBotPicker';
 import api from '../../lib/api';
 
+// API ใบงานแบ่งหน้า (ค่าเริ่มต้น 25 ใบ สูงสุด 100 ใบ/หน้า) ต้องดึงต่อกันจนครบ ไม่งั้นนับงานช่างไม่ครบ
+async function fetchAllProjectTickets(projectId: string): Promise<any[]> {
+  const all: any[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const res = await api.get(`/projects/${projectId}/tickets`, { params: { page, limit: 100 } });
+    const payload = res.data?.data;
+    const list: any[] = Array.isArray(payload) ? payload : Array.isArray(payload?.tickets) ? payload.tickets : [];
+    all.push(...list);
+    const total = Number(res.data?.total);
+    if (list.length < 100 || (Number.isFinite(total) && all.length >= total)) break;
+  }
+  return all;
+}
 
 interface Props {
   project: ProjectItem;
@@ -133,8 +144,8 @@ function mapApiTech(t: any, projectId: string): ExtendedTechnician {
     name: t.name,
     specialty: t.specialty || 'ช่างประจำร้าน',
     phone: t.phone || '-',
-    lineId: t.lineId || '',
-    area: t.area || '',
+    // ฐานข้อมูลไม่มีช่อง lineId: ฟอร์มบันทึก LINE ID ไว้ในฟิลด์ area จึงต้องอ่านกลับจาก area
+    lineId: t.area && t.area !== '-' ? t.area : '',
     activeJobs: Number(t.activeJobs ?? t._count?.tickets ?? 0),
     status,
     rating: t.rating ? Number(t.rating) : undefined,
@@ -178,11 +189,27 @@ export function TechniciansTab({ project }: Props) {
     }
   }, [isDemo, project.id]);
 
-  useEffect(() => { reloadTechs(); if (!isDemo) api.get('/projects/'+project.id+'/tickets').then((res) => { const payload=res.data?.data; setProjectTickets(Array.isArray(payload)?payload:Array.isArray(payload?.tickets)?payload.tickets:[]); }).catch(() => setProjectTickets(readCachedTickets(project.id))); }, [reloadTechs, isDemo, project.id]);
+  useEffect(() => {
+    reloadTechs();
+  }, [reloadTechs]);
 
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState('');
   const [projectTickets, setProjectTickets] = useState<any[]>(() => readCachedTickets(project.id));
+  useEffect(() => {
+    if (isDemo) return;
+    let cancelled = false;
+    fetchAllProjectTickets(project.id)
+      .then((rows) => {
+        if (!cancelled) setProjectTickets(rows);
+      })
+      .catch(() => {
+        // ใช้ข้อมูลจาก cache ต่อไป
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemo, project.id]);
   const [deleteProjectText, setDeleteProjectText] = useState('');
   const [showDeleteProject, setShowDeleteProject] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
@@ -308,8 +335,6 @@ export function TechniciansTab({ project }: Props) {
       !q ||
       t.name.toLowerCase().includes(q) ||
       t.specialty.toLowerCase().includes(q) ||
-      (t.area || '').toLowerCase().includes(q) ||
-
       (t.phone || '').includes(q) ||
       (t.lineId || '').toLowerCase().includes(q);
     const matchStatus = statusFilter === 'ALL' || t.status === statusFilter;
@@ -454,7 +479,7 @@ export function TechniciansTab({ project }: Props) {
     if (tech.status === 'INACTIVE') { showToast('ช่างนี้ปิดรับงานอยู่', 'error'); return; }
     try {
       let rows = readCachedTickets(project.id);
-      try { const response=await api.get('/projects/'+project.id+'/tickets'); const payload=response.data?.data; rows=Array.isArray(payload)?payload:Array.isArray(payload?.tickets)?payload.tickets:rows; setProjectTickets(rows); } catch { /* use cache */ }
+      try { rows = await fetchAllProjectTickets(project.id); setProjectTickets(rows); } catch { /* use cache */ }
       const jobs = rows.filter((t:any) => (t.technicianId===tech.id || t.technician?.id===tech.id || t.assignedTechnicianId===tech.id || t.assignedTo?.id===tech.id || t.technicianName===tech.name) && !['COMPLETED','CANCELLED','CANCELED','DONE','CLOSED'].includes(String(t.status||'').toUpperCase()));
       const date = new Intl.DateTimeFormat('th-TH-u-ca-buddhist',{dateStyle:'long'}).format(new Date());
       const content = 'สรุปงาน '+tech.name+' • '+date+'\n\n'+(jobs.length ? jobs.map((t:any)=>[
@@ -472,7 +497,7 @@ export function TechniciansTab({ project }: Props) {
 
   const getOpenJobCount = (tech: ExtendedTechnician) => projectTickets.filter((ticket:any) => (ticket.technicianId===tech.id || ticket.technician?.id===tech.id || ticket.assignedTechnicianId===tech.id || ticket.assignedTo?.id===tech.id || ticket.technicianName===tech.name) && ['RECEIVED','IN_PROGRESS'].includes(String(ticket.status||'').toUpperCase())).length;
 
-  const exportTechniciansCsv = () => { const rows = [['ชื่อช่าง','เบอร์โทร','พื้นที่','ทักษะ','สถานะ','จำนวนงานคงค้าง'], ...allProjectTechs.map(t => [t.name,t.phone||'',t.area||'',t.specialty,t.status,getOpenJobCount(t)])]; const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download='technicians.csv'; a.click(); URL.revokeObjectURL(a.href); };
+  const exportTechniciansCsv = () => { const rows = [['ชื่อช่าง','เบอร์โทร','LINE ID','ทักษะ','สถานะ','จำนวนงานคงค้าง'], ...allProjectTechs.map(t => [t.name,t.phone||'',t.lineId||'',t.specialty,t.status,getOpenJobCount(t)])]; const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download='technicians.csv'; a.click(); URL.revokeObjectURL(a.href); };
   const handleDeleteProject = async () => { if (deleteProjectText !== project.name) return; setDeletingProject(true); try { await api.delete('/projects/'+project.id); removeProjectFromCache(project.id,user?.id); window.location.assign('/projects'); } catch (err) { showToast(getApiErrorMessage(err,'ลบโปรเจกต์ไม่สำเร็จ'),'error'); setDeletingProject(false); } };
 
   // Append Quick Skill Tag
