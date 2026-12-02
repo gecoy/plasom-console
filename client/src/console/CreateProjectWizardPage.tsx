@@ -15,14 +15,15 @@ const CATEGORY_PRESETS: Record<string, string[]> = {
 
 const API_BODY_TEMPLATE = JSON.stringify(
   {
-    customer_name: '<customer_name>',
-    phone: '<phone>',
-    info: '<device> | <symptom> | <address>',
-    date: '<appointment_date>',
+    customer_name: '<<customer_name>>',
+    phone: '<<phone>>',
+    info: '<<device>> | <<symptom>> | <<address>>',
+    date: '<<appointment_date>>',
   },
   null,
   2
 );
+
 
 function buildStoreSystemPrompt(params: {
   storeName: string;

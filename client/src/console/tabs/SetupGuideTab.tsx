@@ -40,24 +40,25 @@ interface Props {
 }
 
 const BOTNOI_VARIABLES: { token: string; desc: string }[] = [
-  { token: '<customer_name>', desc: 'ชื่อจริงหรือชื่อเล่นของลูกค้าที่ใช้ติดต่อได้' },
-  { token: '<phone>', desc: 'เบอร์โทรศัพท์ตัวเลขติดกัน 9–10 หลัก' },
-  { token: '<device>', desc: 'ประเภทอุปกรณ์/บริการ คู่กับยี่ห้อหรือรุ่น' },
-  { token: '<symptom>', desc: 'อาการเสียและรายละเอียดเฉพาะอาชีพของร้าน' },
-  { token: '<address>', desc: 'ที่อยู่หน้างาน หรือแจ้งว่านำเข้ามาที่หน้าร้านเอง' },
-  { token: '<appointment_date>', desc: 'วันที่สะดวกนัดหมาย (เช่น 12 ธันวาคม 2569)' },
+  { token: 'customer_name', desc: 'ชื่อจริงหรือชื่อเล่นของลูกค้าที่ใช้ติดต่อได้ (ใน Prompt อ้างอิงเป็น <customer_name>)' },
+  { token: 'phone', desc: 'เบอร์โทรศัพท์ตัวเลขติดกัน 9–10 หลัก (ใน Prompt อ้างอิงเป็น <phone>)' },
+  { token: 'device', desc: 'ประเภทอุปกรณ์/บริการ คู่กับยี่ห้อหรือรุ่น (ใน Prompt อ้างอิงเป็น <device>)' },
+  { token: 'symptom', desc: 'อาการเสียและรายละเอียดเฉพาะอาชีพของร้าน (ใน Prompt อ้างอิงเป็น <symptom>)' },
+  { token: 'address', desc: 'ที่อยู่หน้างาน หรือแจ้งว่านำเข้ามาที่หน้าร้านเอง (ใน Prompt อ้างอิงเป็น <address>)' },
+  { token: 'appointment_date', desc: 'วันที่สะดวกนัดหมาย เช่น 12 ธันวาคม 2569 (ใน Prompt อ้างอิงเป็น <appointment_date>)' },
 ];
 
 const API_BODY_TEMPLATE = JSON.stringify(
   {
-    customer_name: '<customer_name>',
-    phone: '<phone>',
-    info: '<device> | <symptom> | <address>',
-    date: '<appointment_date>',
+    customer_name: '<<customer_name>>',
+    phone: '<<phone>>',
+    info: '<<device>> | <<symptom>> | <<address>>',
+    date: '<<appointment_date>>',
   },
   null,
   2
 );
+
 
 function buildStoreSystemPrompt(params: {
   storeName: string;
@@ -253,50 +254,50 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
     actionLabel: string;
     targetTab: TargetTab;
   }[] = [
-    {
-      id: 'fields',
-      title: '1. ตั้งหัวข้อคำถามเฉพาะอาชีพแล้ว',
-      detail:
-        project.requiredFields.length > 0
-          ? `กำหนดไว้ ${project.requiredFields.length} หัวข้อ (${project.requiredFields.slice(0, 4).join(', ')}${project.requiredFields.length > 4 ? '...' : ''})`
-          : 'ยังไม่ได้กำหนดหัวข้อคำถามเฉพาะอาชีพสำหรับให้ AI ซักถามลูกค้า',
-      done: project.requiredFields.length > 0,
-      actionLabel: 'ไปตั้งค่าคำถามอาชีพ',
-      targetTab: 'technicians',
-    },
-    {
-      id: 'botId',
-      title: '2. ผูกรหัส Chatbot ID จริงแล้ว',
-      detail: hasBoundChatbot
-        ? `เชื่อมต่อรหัสบอท ${project.botnoiBotId} เรียบร้อยแล้ว`
-        : 'ยังไม่ได้ผูกรหัส Chatbot ID จริงจากแพลตฟอร์ม Botnoi',
-      done: hasBoundChatbot,
-      actionLabel: 'ไปผูกรหัส Chatbot ID',
-      targetTab: 'technicians',
-    },
-    {
-      id: 'techs',
-      title: '3. มีรายชื่อช่างในระบบแล้ว',
-      detail:
-        counts.techs > 0
-          ? `มีช่างพร้อมรับงานในสาขานี้แล้ว ${counts.techs} คน`
-          : 'ยังไม่มีรายชื่อช่างสำหรับรับมอบหมายใบงานซ่อม',
-      done: counts.techs > 0,
-      actionLabel: 'ไปเพิ่มรายชื่อช่าง',
-      targetTab: 'technicians',
-    },
-    {
-      id: 'tickets',
-      title: '4. มีใบงานแรกในระบบแล้ว',
-      detail:
-        counts.tickets > 0
-          ? `มีใบงานในระบบแล้ว ${counts.tickets} รายการ`
-          : 'ยังไม่มีใบงานในร้านนี้ สามารถยิงทดสอบท่อ Webhook ด้านล่างหรือเปิดใบงานแรกได้ทันที',
-      done: counts.tickets > 0,
-      actionLabel: 'ไปหน้าจัดการใบงาน',
-      targetTab: 'tickets',
-    },
-  ];
+      {
+        id: 'fields',
+        title: '1. ตั้งหัวข้อคำถามเฉพาะอาชีพแล้ว',
+        detail:
+          project.requiredFields.length > 0
+            ? `กำหนดไว้ ${project.requiredFields.length} หัวข้อ (${project.requiredFields.slice(0, 4).join(', ')}${project.requiredFields.length > 4 ? '...' : ''})`
+            : 'ยังไม่ได้กำหนดหัวข้อคำถามเฉพาะอาชีพสำหรับให้ AI ซักถามลูกค้า',
+        done: project.requiredFields.length > 0,
+        actionLabel: 'ไปตั้งค่าคำถามอาชีพ',
+        targetTab: 'technicians',
+      },
+      {
+        id: 'botId',
+        title: '2. ผูกรหัส Chatbot ID จริงแล้ว',
+        detail: hasBoundChatbot
+          ? `เชื่อมต่อรหัสบอท ${project.botnoiBotId} เรียบร้อยแล้ว`
+          : 'ยังไม่ได้ผูกรหัส Chatbot ID จริงจากแพลตฟอร์ม Botnoi',
+        done: hasBoundChatbot,
+        actionLabel: 'ไปผูกรหัส Chatbot ID',
+        targetTab: 'technicians',
+      },
+      {
+        id: 'techs',
+        title: '3. มีรายชื่อช่างในระบบแล้ว',
+        detail:
+          counts.techs > 0
+            ? `มีช่างพร้อมรับงานในสาขานี้แล้ว ${counts.techs} คน`
+            : 'ยังไม่มีรายชื่อช่างสำหรับรับมอบหมายใบงานซ่อม',
+        done: counts.techs > 0,
+        actionLabel: 'ไปเพิ่มรายชื่อช่าง',
+        targetTab: 'technicians',
+      },
+      {
+        id: 'tickets',
+        title: '4. มีใบงานแรกในระบบแล้ว',
+        detail:
+          counts.tickets > 0
+            ? `มีใบงานในระบบแล้ว ${counts.tickets} รายการ`
+            : 'ยังไม่มีใบงานในร้านนี้ สามารถยิงทดสอบท่อ Webhook ด้านล่างหรือเปิดใบงานแรกได้ทันที',
+        done: counts.tickets > 0,
+        actionLabel: 'ไปหน้าจัดการใบงาน',
+        targetTab: 'tickets',
+      },
+    ];
 
   const completedChecklistCount = checklistItems.filter((item) => item.done).length;
 
@@ -431,11 +432,10 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
             </p>
           </div>
           <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border shrink-0 ${
-              completedChecklistCount === 4
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border shrink-0 ${completedChecklistCount === 4
                 ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                 : 'bg-orange-500/15 border-orange-500/30 text-orange-300'
-            }`}
+              }`}
           >
             พร้อมแล้ว {completedChecklistCount} / 4 ข้อ
           </span>
@@ -452,11 +452,10 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
           {checklistItems.map((item) => (
             <div
               key={item.id}
-              className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
-                item.done
+              className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${item.done
                   ? 'bg-emerald-500/5 border-emerald-500/25'
                   : 'bg-[#0b0f19] border-slate-800'
-              }`}
+                }`}
             >
               <div className="flex items-start gap-3">
                 {item.done ? (
@@ -506,7 +505,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
         {/* Step 2.1: 6 Variables */}
         <div className="space-y-2.5">
           <div className="text-xs sm:text-sm font-bold text-slate-200">
-            ขั้นที่ 1 — สร้างตัวแปร (Entity / Variable) ทั้ง 6 ตัวในบอทของคุณ
+            ขั้นที่ 1 — ไปที่เมนูซ้ายมือ "Parameter" บน Botnoi Studio แล้วสร้างพารามิเตอร์ทั้ง 6 ตัว (วางชื่อเพียวๆ ไม่ต้องใส่เครื่องหมาย &lt; &gt;)
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {BOTNOI_VARIABLES.map((v) => (
@@ -697,11 +696,10 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
           <div className="p-3.5 rounded-xl bg-[#0b0f19] border border-slate-800 flex items-center justify-between gap-2 text-xs">
             <span className="text-slate-400">สถานะรหัส Chatbot ID ของร้าน:</span>
             <span
-              className={`px-2.5 py-1 rounded-full font-semibold border ${
-                hasBoundChatbot
+              className={`px-2.5 py-1 rounded-full font-semibold border ${hasBoundChatbot
                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                   : 'bg-slate-800 border-slate-700 text-slate-400'
-              }`}
+                }`}
             >
               {hasBoundChatbot ? `ผูกแล้ว (${project.botnoiBotId})` : 'ยังไม่ผูกรหัสจริง'}
             </span>
@@ -709,11 +707,10 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
           <div className="p-3.5 rounded-xl bg-[#0b0f19] border border-slate-800 flex items-center justify-between gap-2 text-xs">
             <span className="text-slate-400">ส่งปุ่มรีวิว 1–5 ดาวหลังปิดงาน:</span>
             <span
-              className={`px-2.5 py-1 rounded-full font-semibold border ${
-                project.features.collectCsat && hasBoundChatbot
+              className={`px-2.5 py-1 rounded-full font-semibold border ${project.features.collectCsat && hasBoundChatbot
                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                   : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
-              }`}
+                }`}
             >
               {project.features.collectCsat
                 ? hasBoundChatbot
@@ -862,11 +859,10 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
         {webhookResult && (
           <div
             role="status"
-            className={`p-4 rounded-xl border text-xs space-y-2.5 ${
-              webhookResult.ok
+            className={`p-4 rounded-xl border text-xs space-y-2.5 ${webhookResult.ok
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
-            }`}
+              }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-bold text-sm">
