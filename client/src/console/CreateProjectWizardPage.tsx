@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check, Copy, Loader2, ShieldCheck } from 'lucide-react';
-import { BotFeatures, saveNewProject } from './mockConsoleData';
+import { type BotFeatures, saveNewProject } from './mockConsoleData';
 import { useAuth } from '../context/AuthContext';
 import { createProjectApi } from './consoleApi';
 import { BotnoiBotPicker } from './BotnoiBotPicker';
@@ -423,7 +423,41 @@ export function CreateProjectWizardPage() {
                   เติมค่าเริ่มต้นตามหมวด
                 </button>
               </div>
-              <div className="mt-4 p-4 rounded-xl border border-slate-800 bg-[#0b0f19]"><div className="text-xs text-slate-300 mb-2">ตัวอย่างบทสนทนา AI ของร้านคุณ (Live Preview)</div><div className="p-3 rounded-lg bg-emerald-500/10 text-sm text-emerald-100 mb-3">{greetingMessage}</div><ul className="list-disc pl-5 text-xs text-slate-400">{requiredFields.map((f,i)=><li key={i}>{f}</li>)}</ul></div>
+              {/* ตัวอย่างบทสนทนาแบบ LINE (อัปเดตสดตามชื่อร้าน ข้อความทักทาย และหัวข้อคำถาม) */}
+              <div className="mt-4 rounded-2xl border border-slate-800 bg-[#0b0f19] overflow-hidden">
+                <div className="px-4 py-2.5 bg-[#06c755]/15 border-b border-slate-800 flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-full bg-[#06c755] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                    {(name.trim() || 'ร').charAt(0)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">{name.trim() || 'ชื่อร้านของคุณ'}</div>
+                    <div className="text-[10px] text-slate-400">ตัวอย่างบทสนทนา AI ของร้านคุณ (Live Preview)</div>
+                  </div>
+                </div>
+                <div className="p-4 space-y-2 text-xs">
+                  <div className="flex justify-end">
+                    <div className="max-w-[80%] px-3 py-2 rounded-2xl rounded-br-sm bg-[#06c755] text-white">สวัสดีครับ อยากแจ้งซ่อม</div>
+                  </div>
+                  <div className="flex justify-start">
+                    <div className="max-w-[80%] px-3 py-2 rounded-2xl rounded-bl-sm bg-slate-800 text-slate-100 whitespace-pre-line">
+                      {greetingMessage.trim() || 'สวัสดีครับ ยินดีให้บริการครับ'}
+                    </div>
+                  </div>
+                  {requiredFields.slice(0, 6).map((f, i) => (
+                    <div key={`${f}-${i}`} className="flex justify-start">
+                      <div className="max-w-[80%] px-3 py-2 rounded-2xl rounded-bl-sm bg-slate-800 text-slate-100">
+                        รบกวนแจ้ง{f}ด้วยนะครับ
+                      </div>
+                    </div>
+                  ))}
+                  {requiredFields.length > 6 && (
+                    <div className="text-[10px] text-slate-500 pl-1">…และอีก {requiredFields.length - 6} คำถาม</div>
+                  )}
+                  {requiredFields.length === 0 && (
+                    <div className="text-[10px] text-slate-500 pl-1">เพิ่มหัวข้อคำถามด้านบน เพื่อดูว่าบอทจะถามลูกค้าอย่างไร</div>
+                  )}
+                </div>
+              </div>
               <p className="text-xs text-slate-400 mt-1.5">
                 ข้อมูลส่วนนี้จะถูกเก็บแบบยืดหยุ่น (JSON / Free Text) ทำให้รองรับงานซ่อมได้ทุกประเภทโดยไม่ต้องแก้ฐานข้อมูล
               </p>

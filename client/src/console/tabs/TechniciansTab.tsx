@@ -18,15 +18,14 @@ import {
   PauseCircle,
   CheckCircle2,
   XCircle,
-  AlertCircle,
   Star,
   Search,
-  Filter,
   Award,
-  TrendingUp,
   Copy,
   Save,
   RefreshCw,
+  FileSpreadsheet,
+  AlertTriangle,
 } from 'lucide-react';
 import type { BotFeatures, ProjectItem, TechnicianItem } from '../mockConsoleData';
 import { removeProjectFromCache, saveNewProject } from '../mockConsoleData';
@@ -497,7 +496,7 @@ export function TechniciansTab({ project }: Props) {
 
   const getOpenJobCount = (tech: ExtendedTechnician) => projectTickets.filter((ticket:any) => (ticket.technicianId===tech.id || ticket.technician?.id===tech.id || ticket.assignedTechnicianId===tech.id || ticket.assignedTo?.id===tech.id || ticket.technicianName===tech.name) && ['RECEIVED','IN_PROGRESS'].includes(String(ticket.status||'').toUpperCase())).length;
 
-  const exportTechniciansCsv = () => { const rows = [['ชื่อช่าง','เบอร์โทร','LINE ID','ทักษะ','สถานะ','จำนวนงานคงค้าง'], ...allProjectTechs.map(t => [t.name,t.phone||'',t.lineId||'',t.specialty,t.status,getOpenJobCount(t)])]; const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download='technicians.csv'; a.click(); URL.revokeObjectURL(a.href); };
+  const exportTechniciansCsv = () => { const rows = [['ชื่อช่าง','เบอร์โทร','LINE ID','ทักษะ','สถานะ','จำนวนงานคงค้าง'], ...allProjectTechs.map(t => [t.name,t.phone||'',t.lineId||'',t.specialty,t.status,getOpenJobCount(t)])]; const cell=(v:unknown)=>{ let x=String(v??''); if(/^[=+@\t\r]/.test(x)||/^-./.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; }; const csv='\uFEFF'+rows.map(r=>r.map(cell).join(',')).join('\r\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download='technicians.csv'; a.click(); URL.revokeObjectURL(a.href); };
   const handleDeleteProject = async () => { if (deleteProjectText !== project.name) return; setDeletingProject(true); try { await api.delete('/projects/'+project.id); removeProjectFromCache(project.id,user?.id); window.location.assign('/projects'); } catch (err) { showToast(getApiErrorMessage(err,'ลบโปรเจกต์ไม่สำเร็จ'),'error'); setDeletingProject(false); } };
 
   // Append Quick Skill Tag
@@ -704,6 +703,17 @@ export function TechniciansTab({ project }: Props) {
             );
           })}
         </div>
+
+        {/* ส่งออกรายชื่อช่าง (ต่อท้ายแถบเครื่องมือเดิม) */}
+        <button
+          type="button"
+          onClick={exportTechniciansCsv}
+          disabled={allProjectTechs.length === 0}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 h-[38px] rounded-xl border border-slate-700/80 bg-[#070b14]/90 text-xs font-semibold text-slate-200 hover:text-white hover:border-orange-500/50 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+          <span>ส่งออกรายชื่อช่าง (CSV)</span>
+        </button>
       </div>
 
       {/* Technician Cards Grid */}
@@ -897,8 +907,6 @@ export function TechniciansTab({ project }: Props) {
         </div>
       )}
 
-      <div className="flex justify-end gap-2"><button type="button" onClick={exportTechniciansCsv} className="px-3 py-2 rounded-lg border border-slate-700 text-xs">ส่งออก CSV</button><button type="button" onClick={() => setShowDeleteProject(true)} className="px-3 py-2 rounded-lg border border-red-500/40 text-xs text-red-300">Danger Zone · ลบโปรเจกต์</button></div>
-      {showDeleteProject && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4"><div className="w-full max-w-md rounded-2xl border border-red-500/30 bg-[#111827] p-6 space-y-4 text-white"><h3 className="font-bold text-lg text-red-300">ลบโปรเจกต์นี้ถาวร</h3><p className="text-sm text-slate-300">พิมพ์ชื่อโปรเจกต์ <b>{project.name}</b> เพื่อยืนยันการลบ</p><input value={deleteProjectText} onChange={e=>setDeleteProjectText(e.target.value)} className="w-full rounded-lg bg-[#0b0f19] border border-slate-700 p-3 text-sm"/><div className="flex justify-end gap-2"><button type="button" onClick={()=>setShowDeleteProject(false)} className="px-4 py-2 rounded-lg bg-slate-800 text-sm">ยกเลิก</button><button type="button" disabled={deleteProjectText!==project.name||deletingProject} onClick={handleDeleteProject} className="px-4 py-2 rounded-lg bg-red-600 text-sm disabled:opacity-40">{deletingProject?'กำลังลบ...':'ยืนยันลบ'}</button></div></div></div>}
 
       {/* Bot Connection Settings Box (Navy Theme) */}
       <div className="bg-[#111827] p-6 rounded-2xl border border-slate-800 shadow-sm space-y-4">
@@ -1144,6 +1152,70 @@ export function TechniciansTab({ project }: Props) {
           )}
         </div>
       </div>
+
+      {/* โซนอันตราย: ลบโปรเจกต์ร้านค้านี้ (ท้ายสุด ใต้กล่องการผูกบอท) */}
+      {!isDemo && (
+        <div className="p-6 rounded-2xl border border-red-500/40 bg-red-950/20 space-y-3">
+          <div className="flex items-center gap-2 text-red-300">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            <h3 className="text-base font-bold">โซนอันตราย: ลบโปรเจกต์ร้านค้านี้</h3>
+          </div>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            การลบร้านค้าจะลบข้อมูลใบงาน ช่าง และการเชื่อมต่อบอทของร้าน <b className="text-white">{project.name}</b> ออกจากระบบถาวร
+            และไม่สามารถกู้คืนได้
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteProjectText('');
+              setShowDeleteProject(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>ลบร้านค้านี้ถาวร</span>
+          </button>
+        </div>
+      )}
+
+      {showDeleteProject && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-red-500/30 bg-[#111827] p-6 space-y-4 text-white">
+            <h3 className="font-bold text-lg text-red-300">ลบร้านค้านี้ถาวร</h3>
+            <p className="text-sm text-slate-300">
+              พิมพ์ชื่อร้าน <b className="text-white">{project.name}</b> ให้ตรงทุกตัวอักษรเพื่อยืนยันการลบ
+            </p>
+            <input
+              value={deleteProjectText}
+              onChange={(e) => setDeleteProjectText(e.target.value)}
+              placeholder={project.name}
+              aria-label="พิมพ์ชื่อร้านเพื่อยืนยันการลบ"
+              className="w-full rounded-lg bg-[#0b0f19] border border-slate-700 p-3 text-sm focus:border-red-500 focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDeleteProject(false);
+                  setDeleteProjectText('');
+                }}
+                disabled={deletingProject}
+                className="px-4 py-2 rounded-lg bg-slate-800 text-sm cursor-pointer disabled:opacity-40"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={deleteProjectText !== project.name || deletingProject}
+                onClick={handleDeleteProject}
+                className="px-4 py-2 rounded-lg bg-red-600 text-sm font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {deletingProject ? 'กำลังลบ...' : 'ยืนยันลบถาวร'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: เพิ่มช่างใหม่ (2-Column Wide Layout — No Scrollbar) */}
       {isAddModalOpen && (
