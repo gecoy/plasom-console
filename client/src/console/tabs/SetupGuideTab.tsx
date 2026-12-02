@@ -206,7 +206,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
   });
   const [showSecret, setShowSecret] = useState(false);
   const [testCustomerName, setTestCustomerName] = useState('คุณสมชาย ทดสอบท่อบอท');
-  const [testPhone, setTestPhone] = useState('0812345678');
+  const [testPhone, setTestPhone] = useState('0800000000');
   const [testInfo, setTestInfo] = useState(
     `${project.category} รุ่นมาตรฐาน | อาการเสียทดสอบจากท่อบอท | 99/1 สาขา${project.branchName} กรุงเทพฯ`
   );
@@ -333,7 +333,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
         },
         body: JSON.stringify({
           customer_name: testCustomerName.trim() || 'ลูกค้าทดสอบ Webhook',
-          phone: testPhone.trim() || '0812345678',
+          phone: testPhone.trim() || '0800000000',
           info: testInfo.trim() || `${project.category} | ทดสอบอาการเสีย | หน้าร้าน`,
           date: testDate.trim() || getDefaultTomorrowThaiDate(),
         }),
