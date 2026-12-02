@@ -217,6 +217,12 @@ export function LandingConsolePage() {
                 );
               })}
             </nav>
+            <Link
+              to="/track"
+              className="hidden xl:inline-flex shrink-0 text-[11px] text-slate-500 transition-colors hover:text-orange-300"
+            >
+              เช็กสถานะงานซ่อม (สำหรับลูกค้าที่มีรหัส CC)
+            </Link>
 
             {/* Right Auth Controls (Desktop/Tablet) */}
             <div className="hidden md:flex items-center gap-2.5 shrink-0">
@@ -291,6 +297,14 @@ export function LandingConsolePage() {
                   </button>
                 ))}
               </div>
+
+              <Link
+                to="/track"
+                onClick={() => setMobileMenuOpen(false)}
+                className="inline-flex items-center text-xs text-slate-400 transition-colors hover:text-orange-300"
+              >
+                เช็กสถานะงานซ่อม (สำหรับลูกค้าที่มีรหัส CC)
+              </Link>
 
               <div className="pt-3 border-t border-slate-800/80 flex flex-col gap-2.5">
                 {user ? (
@@ -1034,6 +1048,12 @@ export function LandingConsolePage() {
           <span className="font-semibold text-slate-300">Plasom Console B2B Platform</span>
           <span className="hidden sm:inline text-slate-700">•</span>
           <span>ระบบบริหารจัดการใบงานซ่อม แชทบอท และทีมช่างครบวงจร</span>
+          <Link
+            to="/track"
+            className="text-slate-400 transition-colors hover:text-orange-300"
+          >
+            เช็กสถานะงานซ่อม (สำหรับลูกค้าที่มีรหัส CC)
+          </Link>
         </div>
       </footer>
     </AuroraBackground>

@@ -444,6 +444,15 @@ export function ConsoleLoginPage() {
                   </div>
                 </form>
 
+                <div className="mt-4 text-center">
+                  <Link
+                    to="/track"
+                    className="text-xs leading-relaxed text-slate-500 transition-colors hover:text-orange-300"
+                  >
+                    เป็นลูกค้าที่ได้รับลิงก์/รหัสติดตามงานซ่อม CC-XXXX ใช่ไหม? คลิกตรวจสอบสถานะที่นี่ (ไม่ต้องล็อกอิน)
+                  </Link>
+                </div>
+
                 {/* Mobile Feature Summary Strip */}
                 <div className="lg:hidden pt-4 border-t border-slate-800/80 flex items-center justify-center gap-4 text-[11px] text-slate-400">
                   <span className="inline-flex items-center gap-1">

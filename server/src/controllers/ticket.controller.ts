@@ -205,6 +205,80 @@ export async function getTicketByCode(
   }
 }
 
+// GET /api/tickets/public-track/:code
+// ข้อมูลติดตามสำหรับลูกค้าแบบไม่เปิดเผยข้อมูลส่วนบุคคล
+export async function getPublicTicketTracking(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const codeValidation = trackingCodeSchema.safeParse(req.params.code);
+    if (!codeValidation.success) {
+      res.status(400).json({ success: false, error: "รูปแบบรหัสติดตามไม่ถูกต้อง" });
+      return;
+    }
+
+    const ticket = await prisma.ticket.findUnique({
+      where: { trackingCode: codeValidation.data.toUpperCase() },
+      select: {
+        trackingCode: true,
+        status: true,
+        service: true,
+        brand: true,
+        symptom: true,
+        preferredDate: true,
+        createdAt: true,
+        updatedAt: true,
+        customerName: true,
+        project: {
+          select: { name: true, branchName: true, category: true },
+        },
+        technician: {
+          select: { name: true, specialty: true },
+        },
+        review: {
+          select: { rating: true },
+        },
+      },
+    });
+
+    if (!ticket) {
+      res.status(404).json({ success: false, error: "ไม่พบรหัสติดตามนี้ในระบบ" });
+      return;
+    }
+
+    const customerName = Array.from(ticket.customerName).slice(0, 3).join("");
+    res.json({
+      success: true,
+      data: {
+        trackingCode: ticket.trackingCode,
+        status: ticket.status,
+        service: ticket.service,
+        brand: ticket.brand,
+        symptom: ticket.symptom,
+        preferredDate: ticket.preferredDate,
+        createdAt: ticket.createdAt,
+        updatedAt: ticket.updatedAt,
+        customerName: `${customerName}***`,
+        project: ticket.project
+          ? {
+              name: ticket.project.name,
+              branchName: ticket.project.branchName,
+              category: ticket.project.category,
+            }
+          : null,
+        technician: ticket.technician
+          ? { name: ticket.technician.name, specialty: ticket.technician.specialty }
+          : null,
+        hasReview: Boolean(ticket.review),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 // ===========================
 // GET /api/tickets/:code/messages
 // ดูข้อความแชตของเคส (ไม่ต้อง login)

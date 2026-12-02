@@ -14,6 +14,7 @@ import {
 import { getTechnicians, getAllTickets } from "../src/controllers/admin.controller";
 import {
   getTicketByCode,
+  getPublicTicketTracking,
   getMessages,
   createCustomerMessage,
 } from "../src/controllers/ticket.controller";
@@ -182,6 +183,84 @@ test("Tracking Code: ตรวจสอบ Format ถูกต้องและ
     assert.equal(resGood.statusCode, 200);
     assert.equal(resGood.body.data.userId, undefined, "userId ต้องไม่ปรากฏใน Public response");
     assert.equal(resGood.body.data.customerPhone, "081-xxx-5678");
+  } finally {
+    restore();
+  }
+});
+
+test("getPublicTicketTracking: คืนเฉพาะข้อมูลที่อนุญาตและปกปิดข้อมูลส่วนบุคคล", async () => {
+  let query: any;
+  const restore = stubPrisma({
+    ticket: {
+      findUnique: async (args: any) => {
+        query = args;
+        return {
+          trackingCode: "CC-20241103-A1B2",
+          status: "IN_PROGRESS",
+          service: "AIR_CONDITIONER",
+          brand: "Daikin",
+          symptom: "ไม่เย็น",
+          preferredDate: new Date("2026-12-01T10:00:00Z"),
+          createdAt: new Date("2026-11-30T10:00:00Z"),
+          updatedAt: new Date("2026-11-30T11:00:00Z"),
+          customerName: "สมชายใจดี",
+          customerPhone: "0812345678",
+          address: "บ้านเลขที่ 123",
+          lat: 13.75,
+          lng: 100.5,
+          note: "ข้อมูลลับ",
+          userId: "private-user-id",
+          project: { name: "ร้านซ่อม", branchName: "สาขาหลัก", category: "แอร์", webhookSecret: "private" },
+          technician: { name: "ช่างหนึ่ง", specialty: "แอร์", phone: "0891234567" },
+          review: { rating: 5, comment: "ข้อมูลรีวิวส่วนตัว" },
+        };
+      },
+    },
+  });
+  try {
+    const res = mockRes();
+    await getPublicTicketTracking(
+      { params: { code: "cc-20241103-a1b2" } } as any,
+      res,
+      (() => {}) as any
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(query.where.trackingCode, "CC-20241103-A1B2");
+    assert.deepEqual(Object.keys(res.body.data).sort(), [
+      "brand",
+      "createdAt",
+      "customerName",
+      "hasReview",
+      "preferredDate",
+      "project",
+      "service",
+      "status",
+      "symptom",
+      "technician",
+      "trackingCode",
+      "updatedAt",
+    ]);
+    assert.equal(res.body.data.customerName, "สมช***");
+    assert.deepEqual(res.body.data.technician, { name: "ช่างหนึ่ง", specialty: "แอร์" });
+    assert.equal(res.body.data.hasReview, true);
+    assert.equal(JSON.stringify(res.body).includes("0812345678"), false);
+    assert.equal(JSON.stringify(res.body).includes("100.5"), false);
+    assert.equal(JSON.stringify(res.body).includes("private"), false);
+    assert.deepEqual(Object.keys(query.select).sort(), [
+      "brand",
+      "createdAt",
+      "customerName",
+      "preferredDate",
+      "project",
+      "review",
+      "service",
+      "status",
+      "symptom",
+      "technician",
+      "trackingCode",
+      "updatedAt",
+    ]);
   } finally {
     restore();
   }
