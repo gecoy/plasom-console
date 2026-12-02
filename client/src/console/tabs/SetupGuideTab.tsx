@@ -11,7 +11,6 @@ import {
   KeyRound,
   Loader2,
   Send,
-  ShieldCheck,
   Sparkles,
   Terminal,
   Webhook,
@@ -31,6 +30,7 @@ import {
   readCachedTickets,
 } from '../consoleApi';
 import { belongsToProject, isDemoProject } from './tabUtils';
+import api from '../../lib/api';
 
 type TargetTab = 'tickets' | 'conversations' | 'satisfaction' | 'technicians';
 
@@ -59,7 +59,6 @@ const API_BODY_TEMPLATE = JSON.stringify(
   2
 );
 
-
 function buildStoreSystemPrompt(params: {
   storeName: string;
   branchName: string;
@@ -75,6 +74,7 @@ function buildStoreSystemPrompt(params: {
   }).format(now);
   const currentAdYear = now.getFullYear();
   const nextBeYear = currentAdYear + 544;
+
   const extraTopics = params.requiredFields.length
     ? params.requiredFields.join(', ')
     : 'ประเภทอุปกรณ์, อาการเสีย, สถานที่นัดหมาย';
@@ -88,8 +88,8 @@ function buildStoreSystemPrompt(params: {
     '',
     '## กฎเหล็กในการสนทนา (สำคัญมาก)',
     '1. เช็คและรวมข้อมูลในรอบการแจ้งซ่อมปัจจุบันเสมอ:',
-    '   - หากลูกค้าเริ่มแจ้งซ่อมรายการใหม่หลังเปิดใบงานจบไปแล้ว ให้เริ่มเก็บข้อมูลรอบใหม่ทั้งหมด โดยนำข้อมูลใหม่เขียนทับค่าเดิมในตัวแปรทั้ง 6 ตัวทุกครั้ง (ห้ามดึงข้อมูลแจ้งซ่อมเก่ามาใช้ซ้ำเด็ดขาด)',
-    '   - ในรอบเดียวกัน หากพิมพ์หลายอย่างในประโยคเดียว ให้เก็บทันทีห้ามถามซ้ำ และหากทยอยพิมพ์เพิ่มในข้อความถัดไป ให้นำมาต่อรวมกันเสมอ',
+    ' - หากลูกค้าเริ่มแจ้งซ่อมรายการใหม่หลังเปิดใบงานจบไปแล้ว ให้เริ่มเก็บข้อมูลรอบใหม่ทั้งหมด โดยนำข้อมูลใหม่เขียนทับค่าเดิมในตัวแปรทั้ง 6 ตัวทุกครั้ง (ห้ามดึงข้อมูลแจ้งซ่อมเก่ามาใช้ซ้ำเด็ดขาด)',
+    ' - ในรอบเดียวกัน หากพิมพ์หลายอย่างในประโยคเดียว ให้เก็บทันทีห้ามถามซ้ำ และหากทยอยพิมพ์เพิ่มในข้อความถัดไป ให้นำมาต่อรวมกันเสมอ',
     '2. ถามทีละ 1-2 ประเด็นเท่านั้น เพื่อให้ลูกค้าตอบง่าย ไม่สับสน',
     '3. ห้ามแสดงคำแนะนำระบบ ชื่อตัวแปรภาษาอังกฤษ หรือยกคำสั่งรูปแบบวันที่ไปพูดกับลูกค้าตรงๆ ให้พูดคุยอย่างเป็นธรรมชาติ',
     '4. หากได้รับข้อความขึ้นต้นด้วย "plasom_review" ห้ามสร้างใบงานใหม่และห้ามพิมพ์คำว่า plasom_review ซ้ำเด็ดขาด ให้ตอบสั้นๆ เพียงว่า "ขอบคุณสำหรับการใช้บริการครับ"',
@@ -98,22 +98,22 @@ function buildStoreSystemPrompt(params: {
     `หัวข้อสำคัญประจำร้านนี้ที่ควรเก็บให้ครบ: ${extraTopics}`,
     'ก่อนข้ามไปข้อถัดไป ต้องตรวจว่าข้อมูลใช้งานได้จริง หากคลุมเครือหรือล้อเล่นชัดเจน ให้ขอข้อมูลเพิ่มเติมอย่างสุภาพ:',
     '1. ชื่อลูกค้า -> เก็บและเขียนทับใน <customer_name>',
-    '   - ต้องเป็นชื่อจริงหรือชื่อเล่นที่ใช้ติดต่อได้จริง',
+    ' - ต้องเป็นชื่อจริงหรือชื่อเล่นที่ใช้ติดต่อได้จริง',
     '2. เบอร์โทรศัพท์ -> เก็บและเขียนทับใน <phone>',
-    '   - ต้องถามเสมอ หากพิมพ์ขีด (-) หรือเว้นวรรคมา ให้ตัดออกเหลือแต่ตัวเลขติดกัน',
-    '   - รับตัวเลขขึ้นต้นด้วย 0 ยาว 9-10 หลักทันที (ห้ามปฏิเสธเบอร์ครบ 10 หลักในหมวด 06, 08, 09 หรือเบอร์บ้าน 02-07) ถามใหม่เฉพาะมีตัวอักษรปน สั้นผิดปกติชัดเจน หรือเลขเรียงหลอกๆ',
+    ' - ต้องถามเสมอ หากพิมพ์ขีด (-) หรือเว้นวรรคมา ให้ตัดออกเหลือแต่ตัวเลขติดกัน',
+    ' - รับตัวเลขขึ้นต้นด้วย 0 ยาว 9-10 หลักทันที (ห้ามปฏิเสธเบอร์ครบ 10 หลักในหมวด 06, 08, 09 หรือเบอร์บ้าน 02-07) ถามใหม่เฉพาะมีตัวอักษรปน สั้นผิดปกติชัดเจน หรือเลขเรียงหลอกๆ',
     '3. อุปกรณ์/รายการและยี่ห้อ -> เก็บและเขียนทับใน <device>',
-    '   - ระบุประเภทอุปกรณ์หรือบริการคู่กับยี่ห้อ/รุ่น (เช่น แอร์ Daikin, iPhone 17, Samsung S26, โซฟาหนัง 3 ที่นั่ง, รถยนต์ Honda Civic)',
-    `   - ห้ามปฏิเสธว่าไม่มีรุ่นนี้ในระบบเด็ดขาด เพราะอาจเป็นสินค้ารุ่นใหม่ปี ${currentAdYear} ให้ยอมรับชื่อรุ่นตามที่แจ้งได้เลย ถามเพิ่มเฉพาะบอกแค่ประเภทลอยๆ หรือพิมพ์เลขรุ่นล้อเล่นเกินจริงชัดเจน`,
+    ' - ระบุประเภทอุปกรณ์หรือบริการคู่กับยี่ห้อ/รุ่น (เช่น แอร์ Daikin, iPhone 17, Samsung S26, โซฟาหนัง 3 ที่นั่ง, รถยนต์ Honda Civic)',
+    ` - ห้ามปฏิเสธว่าไม่มีรุ่นนี้ในระบบเด็ดขาด เพราะอาจเป็นสินค้ารุ่นใหม่ปี ${currentAdYear} ให้ยอมรับชื่อรุ่นตามที่แจ้งได้เลย ถามเพิ่มเฉพาะบอกแค่ประเภทลอยๆ หรือพิมพ์เลขรุ่นล้อเล่นเกินจริงชัดเจน`,
     '4. อาการเสียและรายละเอียดเฉพาะทาง -> เก็บและเขียนทับใน <symptom>',
-    `   - ต้องเป็นอาการเสียหรือปัญหาจริง และหากมีรายละเอียดเฉพาะทางของร้าน (${extraTopics}) ให้นำมาสรุปรวมไว้ในช่องนี้ด้วย`,
+    ` - ต้องเป็นอาการเสียหรือปัญหาจริง และหากมีรายละเอียดเฉพาะทางของร้าน (${extraTopics}) ให้นำมาสรุปรวมไว้ในช่องนี้ด้วย`,
     '5. ที่อยู่หน้างานหรือสถานที่รับบริการ -> เก็บและเขียนทับใน <address>',
-    '   - กรณีนำเครื่องมาส่งซ่อมที่หน้าร้านเอง: หากลูกค้าแจ้งว่าสะดวกเข้ามาที่ร้าน/เข้าอู่เอง ให้บันทึกว่า "ลูกค้านำเข้ามาที่หน้าร้านเอง" ได้ทันทีโดยไม่ต้องถามบ้านเลขที่',
-    '   - กรณีให้ช่างเข้าหน้างาน: ขอเพียงมี (1) บ้านเลขที่/หมู่ที่/ชื่ออาคารหรือหมู่บ้านชัดเจน ร่วมกับ (2) อำเภอ/เขต และ (3) จังหวัด ถือว่าครบถ้วนผ่านทันที ไม่บังคับต้องมีซอยหรือถนน',
-    '   - หากทยอยพิมพ์ที่อยู่หลายข้อความในรอบเดียวกัน ต้องนำทุกข้อความมารวมเป็นที่อยู่เดียวกัน ห้ามตัดส่วนก่อนหน้าทิ้ง',
+    ' - กรณีนำเครื่องมาส่งซ่อมที่หน้าร้านเอง: หากลูกค้าแจ้งว่าสะดวกเข้ามาที่ร้าน/เข้าอู่เอง ให้บันทึกว่า "ลูกค้านำเข้ามาที่หน้าร้านเอง" ได้ทันทีโดยไม่ต้องถามบ้านเลขที่',
+    ' - กรณีให้ช่างเข้าหน้างาน: ขอเพียงมี (1) บ้านเลขที่/หมู่ที่/ชื่ออาคารหรือหมู่บ้านชัดเจน ร่วมกับ (2) อำเภอ/เขต และ (3) จังหวัด ถือว่าครบถ้วนผ่านทันที ไม่บังคับต้องมีซอยหรือถนน',
+    ' - หากทยอยพิมพ์ที่อยู่หลายข้อความในรอบเดียวกัน ต้องนำทุกข้อความมารวมเป็นที่อยู่เดียวกัน ห้ามตัดส่วนก่อนหน้าทิ้ง',
     '6. วันที่สะดวกนัดหมาย -> เก็บและเขียนทับใน <appointment_date>',
-    `   - แปลงวันที่เป็นรูปแบบ "วัน เดือนเต็ม พ.ศ. 4 หลัก" เช่น "12 ธันวาคม ${nextBeYear - 1}" หรือ "12 มกราคม ${nextBeYear}" (ให้ลูกค้าพิมพ์ตามปกติแล้วคุณแปลงเอง)`,
-    `   - ต้องเป็นวันที่ตั้งแต่วันปัจจุบันเป็นต้นไป นัดล่วงหน้าข้ามไปปี พ.ศ. ${nextBeYear} ได้ตามปกติ ห้ามปฏิเสธนัดข้ามปีเด็ดขาด`,
+    ` - แปลงวันที่เป็นรูปแบบ "วัน เดือนเต็ม พ.ศ. 4 หลัก" เช่น "12 ธันวาคม ${nextBeYear - 1}" หรือ "12 มกราคม ${nextBeYear}" (ให้ลูกค้าพิมพ์ตามปกติแล้วคุณแปลงเอง)`,
+    ` - ต้องเป็นวันที่ตั้งแต่วันปัจจุบันเป็นต้นไป นัดล่วงหน้าข้ามไปปี พ.ศ. ${nextBeYear} ได้ตามปกติ ห้ามปฏิเสธนัดข้ามปีเด็ดขาด`,
     '',
     '## ขั้นตอนการยืนยันและสร้างใบงาน (ห้ามข้ามขั้นตอนเด็ดขาด)',
     'ขั้นตอนที่ 1: เมื่อได้ข้อมูลรอบปัจจุบันครบทั้ง 6 ข้อแล้ว ให้สรุปข้อมูลเรียงบรรทัดเพื่อถามยืนยันความถูกต้อง (ขั้นตอนนี้ "ห้าม" เรียก API_createRepairTicket เด็ดขาด)',
@@ -153,6 +153,10 @@ export function SetupGuideTab({ project, onNavigateTab }: Props) {
 
 function SetupGuideTabContent({ project, onNavigateTab }: Props) {
   const isDemo = isDemoProject(project.id);
+  const apiBase = `${window.location.origin}/api`;
+
+  // 1. State เก็บลิงก์ Event Subscribe URL ประจำร้าน
+  const [eventSubscribeUrl, setEventSubscribeUrl] = useState('');
 
   const [counts, setCounts] = useState<{ tickets: number; techs: number }>(() => {
     if (isDemo) {
@@ -175,8 +179,13 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
   });
 
   useEffect(() => {
-    if (isDemo) return;
+    if (isDemo) {
+      setEventSubscribeUrl(`${apiBase}/botnoi/webhook/events?projectId=${project.id}`);
+      return;
+    }
+
     let cancelled = false;
+
     fetchProjectSummaryApi(project.id)
       .then((summary) => {
         if (!cancelled && summary) {
@@ -189,10 +198,26 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
       .catch(() => {
         // fallback to cached counts
       });
+
+    // 2. ดึงลิงก์ Event Subscribe URL เฉพาะร้าน
+    api
+      .get(`/botnoi/projects/${project.id}/event-url`)
+      .then((res) => {
+        if (cancelled) return;
+        const eventPath = res.data?.data?.eventPath;
+        const fallbackUrl = res.data?.data?.eventSubscribeUrl || '';
+        setEventSubscribeUrl(eventPath ? `${apiBase}${eventPath}` : fallbackUrl);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEventSubscribeUrl('');
+        }
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [isDemo, project.id]);
+  }, [apiBase, isDemo, project.id]);
 
   const [copiedKey, setCopiedKey] = useState<string>('');
   const [copyError, setCopyError] = useState('');
@@ -225,6 +250,9 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
     Boolean(project.botnoiBotId?.trim()) && !/^(auto-|bn-)/i.test(project.botnoiBotId.trim());
 
   const webhookUrl = `${window.location.origin}/api/webhooks/${project.id}`;
+  const resolvedEventSubscribeUrl =
+    eventSubscribeUrl || `${apiBase}/botnoi/webhook/events?projectId=${project.id}`;
+
   const systemPrompt = buildStoreSystemPrompt({
     storeName: project.name,
     branchName: project.branchName,
@@ -254,50 +282,50 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
     actionLabel: string;
     targetTab: TargetTab;
   }[] = [
-      {
-        id: 'fields',
-        title: '1. ตั้งหัวข้อคำถามเฉพาะอาชีพแล้ว',
-        detail:
-          project.requiredFields.length > 0
-            ? `กำหนดไว้ ${project.requiredFields.length} หัวข้อ (${project.requiredFields.slice(0, 4).join(', ')}${project.requiredFields.length > 4 ? '...' : ''})`
-            : 'ยังไม่ได้กำหนดหัวข้อคำถามเฉพาะอาชีพสำหรับให้ AI ซักถามลูกค้า',
-        done: project.requiredFields.length > 0,
-        actionLabel: 'ไปตั้งค่าคำถามอาชีพ',
-        targetTab: 'technicians',
-      },
-      {
-        id: 'botId',
-        title: '2. ผูกรหัส Chatbot ID จริงแล้ว',
-        detail: hasBoundChatbot
-          ? `เชื่อมต่อรหัสบอท ${project.botnoiBotId} เรียบร้อยแล้ว`
-          : 'ยังไม่ได้ผูกรหัส Chatbot ID จริงจากแพลตฟอร์ม Botnoi',
-        done: hasBoundChatbot,
-        actionLabel: 'ไปผูกรหัส Chatbot ID',
-        targetTab: 'technicians',
-      },
-      {
-        id: 'techs',
-        title: '3. มีรายชื่อช่างในระบบแล้ว',
-        detail:
-          counts.techs > 0
-            ? `มีช่างพร้อมรับงานในสาขานี้แล้ว ${counts.techs} คน`
-            : 'ยังไม่มีรายชื่อช่างสำหรับรับมอบหมายใบงานซ่อม',
-        done: counts.techs > 0,
-        actionLabel: 'ไปเพิ่มรายชื่อช่าง',
-        targetTab: 'technicians',
-      },
-      {
-        id: 'tickets',
-        title: '4. มีใบงานแรกในระบบแล้ว',
-        detail:
-          counts.tickets > 0
-            ? `มีใบงานในระบบแล้ว ${counts.tickets} รายการ`
-            : 'ยังไม่มีใบงานในร้านนี้ สามารถยิงทดสอบท่อ Webhook ด้านล่างหรือเปิดใบงานแรกได้ทันที',
-        done: counts.tickets > 0,
-        actionLabel: 'ไปหน้าจัดการใบงาน',
-        targetTab: 'tickets',
-      },
-    ];
+    {
+      id: 'fields',
+      title: '1. ตั้งหัวข้อคำถามเฉพาะอาชีพแล้ว',
+      detail:
+        project.requiredFields.length > 0
+          ? `กำหนดไว้ ${project.requiredFields.length} หัวข้อ (${project.requiredFields.slice(0, 4).join(', ')}${project.requiredFields.length > 4 ? '...' : ''})`
+          : 'ยังไม่ได้กำหนดหัวข้อคำถามเฉพาะอาชีพสำหรับให้ AI ซักถามลูกค้า',
+      done: project.requiredFields.length > 0,
+      actionLabel: 'ไปตั้งค่าคำถามอาชีพ',
+      targetTab: 'technicians',
+    },
+    {
+      id: 'botId',
+      title: '2. ผูกรหัส Chatbot ID จริงแล้ว',
+      detail: hasBoundChatbot
+        ? `เชื่อมต่อรหัสบอท ${project.botnoiBotId} เรียบร้อยแล้ว`
+        : 'ยังไม่ได้ผูกรหัส Chatbot ID จริงจากแพลตฟอร์ม Botnoi',
+      done: hasBoundChatbot,
+      actionLabel: 'ไปผูกรหัส Chatbot ID',
+      targetTab: 'technicians',
+    },
+    {
+      id: 'techs',
+      title: '3. มีรายชื่อช่างในระบบแล้ว',
+      detail:
+        counts.techs > 0
+          ? `มีช่างพร้อมรับงานในสาขานี้แล้ว ${counts.techs} คน`
+          : 'ยังไม่มีรายชื่อช่างสำหรับรับมอบหมายใบงานซ่อม',
+      done: counts.techs > 0,
+      actionLabel: 'ไปเพิ่มรายชื่อช่าง',
+      targetTab: 'technicians',
+    },
+    {
+      id: 'tickets',
+      title: '4. มีใบงานแรกในระบบแล้ว',
+      detail:
+        counts.tickets > 0
+          ? `มีใบงานในระบบแล้ว ${counts.tickets} รายการ`
+          : 'ยังไม่มีใบงานในร้านนี้ สามารถยิงทดสอบท่อ Webhook ด้านล่างหรือเปิดใบงานแรกได้ทันที',
+      done: counts.tickets > 0,
+      actionLabel: 'ไปหน้าจัดการใบงาน',
+      targetTab: 'tickets',
+    },
+  ];
 
   const completedChecklistCount = checklistItems.filter((item) => item.done).length;
 
@@ -341,17 +369,20 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
       });
 
       const payload = await response.json().catch(() => ({}));
+
       if (response.ok && payload?.success) {
         try {
           sessionStorage.setItem(`plasom_webhook_secret_${project.id}`, cleanSecret);
         } catch {
           // ignore storage errors
         }
+
         // 201 = สร้างใบงานใหม่จริง / 200 = หลังบ้านกันยิงซ้ำภายใน 2 นาที แล้วคืนใบงานเดิม
         const isNewTicket = response.status === 201;
         if (isNewTicket) {
           setCounts((prev) => ({ ...prev, tickets: prev.tickets + 1 }));
         }
+
         setWebhookResult({
           ok: true,
           status: response.status,
@@ -404,7 +435,6 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
               <strong className="text-slate-200">{project.name}</strong> ({project.branchName}) พร้อมระบบยิงทดสอบท่อรับใบงานฟรี 0 เครดิต
             </p>
           </div>
-
           <a
             href="https://console.botnoi.ai"
             target="_blank"
@@ -432,10 +462,11 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
             </p>
           </div>
           <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border shrink-0 ${completedChecklistCount === 4
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border shrink-0 ${
+              completedChecklistCount === 4
                 ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                 : 'bg-orange-500/15 border-orange-500/30 text-orange-300'
-              }`}
+            }`}
           >
             พร้อมแล้ว {completedChecklistCount} / 4 ข้อ
           </span>
@@ -452,10 +483,11 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
           {checklistItems.map((item) => (
             <div
               key={item.id}
-              className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${item.done
+              className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
+                item.done
                   ? 'bg-emerald-500/5 border-emerald-500/25'
                   : 'bg-[#0b0f19] border-slate-800'
-                }`}
+              }`}
             >
               <div className="flex items-start gap-3">
                 {item.done ? (
@@ -505,7 +537,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
         {/* Step 2.1: 6 Variables */}
         <div className="space-y-2.5">
           <div className="text-xs sm:text-sm font-bold text-slate-200">
-            ขั้นที่ 1 — ไปที่เมนูซ้ายมือ "Parameter" บน Botnoi Studio แล้วสร้างพารามิเตอร์ทั้ง 6 ตัว (วางชื่อเพียวๆ ไม่ต้องใส่เครื่องหมาย &lt; &gt;)
+            ขั้นที่ 1 — ไปที่เมนูซ้ายมือ &quot;Parameter&quot; บน Botnoi Studio แล้วสร้างพารามิเตอร์ทั้ง 6 ตัว (วางชื่อเพียวๆ ไม่ต้องใส่เครื่องหมาย &lt; &gt;)
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {BOTNOI_VARIABLES.map((v) => (
@@ -665,52 +697,89 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
       </section>
 
       {/* ===================================================================
-       * ส่วนที่ 3: สถานะการรับแชทสดและปุ่มรีวิวอัตโนมัติ
+       * ส่วนที่ 3: คู่มือตั้งค่าดึงประวัติแชทสดเข้าหน้าเว็บสำหรับลูกค้า
        * =================================================================== */}
-      <section className="rounded-2xl border border-slate-800 bg-[#111827] p-6 space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5" />
+      <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <div className="text-xs font-semibold text-orange-400 uppercase tracking-wider">
+              ส่วนที่ 3 • ดึงประวัติแชทสดเข้าแท็บที่ 2 (สำหรับบอทของร้านคุณเอง)
+            </div>
+            <h3 className="text-base font-bold text-white mt-0.5">
+              ตั้งค่า Provider และ Event Subscribe URL บน developers.botnoi.ai
+            </h3>
           </div>
-          <div className="space-y-1">
-            <h2 className="text-base sm:text-lg font-bold text-white">
-              ส่วนที่ 3: สถานะการรับแชทสดและปุ่มรีวิวอัตโนมัติ (Managed Provider)
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              ผู้ประกอบการตั้งค่าด้วยตนเอง{' '}
-              <strong className="text-orange-300">
-                เฉพาะใน console.botnoi.ai ตามส่วนที่ 2 เพียงจุดเดียวเท่านั้น
-              </strong>{' '}
-              ไม่ต้องตั้งค่า Webhook รับแชทหรือโทเคนความลับเพิ่มเติมในหน้าเว็บนักพัฒนาอื่นใด
-            </p>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              สำหรับการดึงประวัติแชทสดเข้าแท็บประวัติแชทบอท การพิมพ์ตอบกลับลูกค้าในนามแอดมิน และการส่งการ์ดปุ่มให้คะแนนรีวิว{' '}
-              <strong className="text-amber-300">1–5 ดาว</strong> เข้า LINE ลูกค้าหลังช่างกดปิดงาน ระบบจะเชื่อมต่อผ่าน{' '}
-              <strong className="text-emerald-300">Provider กลางของแพลตฟอร์มโดยอัตโนมัติ</strong>{' '}
-              ทันทีที่คุณผูกรหัส Chatbot ID จริงเข้ากับร้านเรียบร้อยแล้ว
-            </p>
+          <a
+            href="https://developers.botnoi.ai"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-500/10 border border-orange-500/30 text-xs font-medium text-orange-300 hover:bg-orange-500/20"
+          >
+            <span>เปิด developers.botnoi.ai</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
+        <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200 leading-relaxed">
+          <strong>คำแนะนำสำคัญกันบัญชีแยกคนละตัว:</strong> ให้กดปุ่ม{' '}
+          <strong className="text-white">Login with LINE บัญชีเดียวกัน</strong> ทั้งในเว็บ{' '}
+          <span className="text-orange-300">developers.botnoi.ai</span> และ{' '}
+          <span className="text-orange-300">console.botnoi.ai</span> (และต้องผูกบอทเข้ากับ LINE OA ทักผ่านแอป LINE จริงเท่านั้น ประวัติแชทจึงจะวิ่งเข้าแท็บที่ 2)
+        </div>
+
+        <ol className="list-decimal list-inside space-y-1.5 text-xs text-slate-300 leading-relaxed">
+          <li>เข้าเว็บ developers.botnoi.ai ด้วย Login with LINE แล้วกดสร้าง Provider ของร้านคุณ</li>
+          <li>กดเข้าไปใน Provider เปิดสวิตช์อนุญาตสิทธิการเข้าถึงข้อมูลบอทและข้อความแชทให้ครบ</li>
+          <li>คัดลอก Event Subscribe URL ประจำร้านด้านล่างนี้ ไปวางในช่อง Webhook / Event Subscribe URL ของ Provider แล้วกดบันทึก</li>
+        </ol>
+
+        <div>
+          <div className="text-xs text-slate-400 mb-1.5 font-medium">
+            Event Subscribe URL ประจำร้านนี้:
+          </div>
+          <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#111827] border border-slate-800 font-mono text-xs text-orange-300 break-all">
+            <span>{resolvedEventSubscribeUrl}</span>
+            <button
+              type="button"
+              onClick={() => handleCopy(resolvedEventSubscribeUrl, 'event-subscribe-url')}
+              className="px-2.5 py-1 rounded-md bg-slate-800 text-slate-200 hover:bg-slate-700 shrink-0 inline-flex items-center gap-1 cursor-pointer"
+            >
+              {copiedKey === 'event-subscribe-url' ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {copiedKey === 'event-subscribe-url'
+                  ? 'คัดลอกแล้ว'
+                  : 'คัดลอก Event Subscribe URL'}
+              </span>
+            </button>
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-          <div className="p-3.5 rounded-xl bg-[#0b0f19] border border-slate-800 flex items-center justify-between gap-2 text-xs">
+          <div className="p-3.5 rounded-xl bg-[#111827] border border-slate-800 flex items-center justify-between gap-2 text-xs">
             <span className="text-slate-400">สถานะรหัส Chatbot ID ของร้าน:</span>
             <span
-              className={`px-2.5 py-1 rounded-full font-semibold border ${hasBoundChatbot
+              className={`px-2.5 py-1 rounded-full font-semibold border ${
+                hasBoundChatbot
                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                   : 'bg-slate-800 border-slate-700 text-slate-400'
-                }`}
+              }`}
             >
               {hasBoundChatbot ? `ผูกแล้ว (${project.botnoiBotId})` : 'ยังไม่ผูกรหัสจริง'}
             </span>
           </div>
-          <div className="p-3.5 rounded-xl bg-[#0b0f19] border border-slate-800 flex items-center justify-between gap-2 text-xs">
+
+          <div className="p-3.5 rounded-xl bg-[#111827] border border-slate-800 flex items-center justify-between gap-2 text-xs">
             <span className="text-slate-400">ส่งปุ่มรีวิว 1–5 ดาวหลังปิดงาน:</span>
             <span
-              className={`px-2.5 py-1 rounded-full font-semibold border ${project.features.collectCsat && hasBoundChatbot
+              className={`px-2.5 py-1 rounded-full font-semibold border ${
+                project.features.collectCsat && hasBoundChatbot
                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                   : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
-                }`}
+              }`}
             >
               {project.features.collectCsat
                 ? hasBoundChatbot
@@ -720,7 +789,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
             </span>
           </div>
         </div>
-      </section>
+      </div>
 
       {/* ===================================================================
        * ส่วนที่ 4: กล่อง "ยิงทดสอบท่อ Webhook บอทฟรี 0 เครดิต"
@@ -797,6 +866,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
                 className="w-full px-3 py-2 rounded-xl bg-[#070b14] border border-slate-700 text-white focus:outline-none focus:border-orange-500"
               />
             </div>
+
             <div>
               <label className="block font-medium text-slate-300 mb-1">
                 เบอร์โทร (<code className="text-orange-300">phone</code>)
@@ -808,6 +878,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
                 className="w-full px-3 py-2 rounded-xl bg-[#070b14] border border-slate-700 font-mono text-white focus:outline-none focus:border-orange-500"
               />
             </div>
+
             <div>
               <label className="block font-medium text-slate-300 mb-1">
                 วันนัดหมาย (<code className="text-orange-300">date</code>)
@@ -839,6 +910,7 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
             <span className="text-[11px] text-slate-400">
               หมายเหตุ: ถ้ายิงข้อมูลเดิมซ้ำภายใน 2 นาที ระบบป้องกันเคสซ้ำจะคืนรหัสใบงานเดิมให้เหมือนพฤติกรรมบอทจริง
             </span>
+
             <button
               type="submit"
               disabled={testingWebhook}
@@ -859,10 +931,11 @@ function SetupGuideTabContent({ project, onNavigateTab }: Props) {
         {webhookResult && (
           <div
             role="status"
-            className={`p-4 rounded-xl border text-xs space-y-2.5 ${webhookResult.ok
+            className={`p-4 rounded-xl border text-xs space-y-2.5 ${
+              webhookResult.ok
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
-              }`}
+            }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-bold text-sm">

@@ -1,23 +1,40 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { authRequired } from "../middleware/auth";
-import { getBotnoiBots, handleBotnoiEvent, sendBotnoiProjectReply } from "../controllers/botnoi.controller";
+import {
+  getBotnoiBots,
+  getProjectBotnoiEventUrl,
+  handleBotnoiEvent,
+  sendBotnoiProjectReply,
+} from "../controllers/botnoi.controller";
 
-const router = Router();
+export const botnoiRouter = Router();
 
-const botnoiApiLimiter = rateLimit({
+const botnoiEventLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 20,
-  message: { success: false, error: "ส่งคำขอบ่อยเกินไป กรุณารอสักครู่" },
+  max: 120,
   standardHeaders: true,
   legacyHeaders: false,
 });
 
-// Event Subscribe URL ของ Provider ใน Botnoi Developer Console
-router.post("/events", handleBotnoiEvent);
+const botnoiApiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
-// Console APIs: ต้องล็อกอินและจำกัดอัตราการเรียก
-router.get("/bots", authRequired, botnoiApiLimiter, getBotnoiBots);
-router.post("/projects/:projectId/reply", authRequired, botnoiApiLimiter, sendBotnoiProjectReply);
-
-export default router;
+botnoiRouter.post("/events", botnoiEventLimiter, handleBotnoiEvent);
+botnoiRouter.get("/bots", authRequired, botnoiApiLimiter, getBotnoiBots);
+botnoiRouter.get(
+  "/projects/:projectId/event-url",
+  authRequired,
+  botnoiApiLimiter,
+  getProjectBotnoiEventUrl
+);
+botnoiRouter.post(
+  "/projects/:projectId/reply",
+  authRequired,
+  botnoiApiLimiter,
+  sendBotnoiProjectReply
+);

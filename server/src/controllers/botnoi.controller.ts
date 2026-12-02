@@ -124,6 +124,29 @@ function tokenMatches(supplied: string | undefined): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+function buildProjectEventSignature(projectId: string): string {
+  const secret =
+    process.env.BOTNOI_EVENT_TOKEN?.trim() ||
+    process.env.JWT_SECRET?.trim() ||
+    "";
+  if (!secret || !projectId) return "";
+  return crypto
+    .createHmac("sha256", secret)
+    .update(`plasom-botnoi-event:${projectId}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+function projectSignatureMatches(projectId: string, suppliedSig?: string | null): boolean {
+  const expected = buildProjectEventSignature(projectId);
+  if (!expected || !suppliedSig) return false;
+  const a = Buffer.from(suppliedSig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+
 export function parseReviewPostback(data: string | null | undefined) {
   if (!data) return null;
   const [prefix, trackingCode, star] = data.split(":");
@@ -298,14 +321,29 @@ export async function handleBotnoiEvent(
   next: NextFunction
 ): Promise<void> {
   try {
-    if (!process.env.BOTNOI_EVENT_TOKEN) {
-      res.status(503).json({ success: false, error: "ยังไม่ได้ตั้งค่า BOTNOI_EVENT_TOKEN" });
-      return;
-    }
-    const supplied = (req.query.token as string | undefined) ?? req.header("x-botnoi-event-token");
-    if (!tokenMatches(supplied)) {
-      res.status(401).json({ success: false, error: "token ไม่ถูกต้อง" });
-      return;
+    const scopedProjectId =
+      typeof req.query.projectId === "string" ? req.query.projectId.trim() : "";
+    const suppliedSig =
+      typeof req.query.sig === "string" ? req.query.sig.trim() : "";
+
+    if (scopedProjectId || suppliedSig) {
+      if (!scopedProjectId || !projectSignatureMatches(scopedProjectId, suppliedSig)) {
+        res.status(401).json({ success: false, error: "Invalid Botnoi event signature" });
+        return;
+      }
+    } else {
+      if (!process.env.BOTNOI_EVENT_TOKEN) {
+        res.status(503).json({ success: false, error: "ยังไม่ได้ตั้งค่า BOTNOI_EVENT_TOKEN" });
+        return;
+      }
+      const supplied =
+        typeof req.query.token === "string"
+          ? req.query.token
+          : req.header("x-botnoi-event-token") ?? req.header("x-botnoi-token");
+      if (!tokenMatches(supplied)) {
+        res.status(401).json({ success: false, error: "token ไม่ถูกต้อง" });
+        return;
+      }
     }
 
     const event = (req.body ?? {}) as BotnoiEvent;
@@ -329,20 +367,31 @@ export async function handleBotnoiEvent(
       return;
     }
 
-    // หาร้านจาก bot_id ก่อน ถ้า event ไม่มี bot_id (เช่นข้อความขาออกบางช่องทาง) ให้หาจากห้องแชทที่เคยผูกไว้
+    // หาร้านจาก bot_id ก่อน (ล็อก scopedProjectId ด้วยถ้าส่งมา) ถ้า event ไม่มี bot_id ค่อยหาจากห้องแชทที่เคยผูกไว้
     let project: { id: string } | null = botId
-      ? await prisma.project.findFirst({ where: { botnoiBotId: botId }, select: { id: true } })
+      ? await prisma.project.findFirst({
+          where: scopedProjectId
+            ? { id: scopedProjectId, botnoiBotId: botId }
+            : { botnoiBotId: botId },
+          select: { id: true },
+        })
       : null;
     let resolvedBotId = botId;
     if (!project) {
       const known =
         (await prisma.ticket.findFirst({
-          where: { botnoiSourceId: sourceId },
+          where: {
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            botnoiSourceId: sourceId,
+          },
           select: { project: { select: { id: true, botnoiBotId: true } } },
           orderBy: { createdAt: "desc" },
         }))?.project ??
         (await prisma.botnoiChatEvent.findFirst({
-          where: { sourceId },
+          where: {
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            sourceId,
+          },
           select: { project: { select: { id: true, botnoiBotId: true } } },
           orderBy: { sentAt: "desc" },
         }))?.project ??
@@ -633,6 +682,55 @@ export async function sendBotnoiProjectReply(
     });
 
     res.json({ success: true, data: message });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** GET /api/botnoi/projects/:projectId/event-url — สร้าง Event Subscribe URL เฉพาะร้านให้ลูกค้านำไปผูกใน Provider ของตัวเอง */
+export async function getProjectBotnoiEventUrl(
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, error: "กรุณาเข้าสู่ระบบ" });
+      return;
+    }
+    const { projectId } = req.params;
+    const project = await prisma.project.findUnique({ where: { id: projectId } });
+    if (!project) {
+      res.status(404).json({ success: false, error: "ไม่พบโปรเจกต์" });
+      return;
+    }
+    if (project.ownerId !== req.user.id && req.user.role !== "ADMIN") {
+      res.status(403).json({ success: false, error: "ไม่มีสิทธิ์เข้าถึงโปรเจกต์นี้" });
+      return;
+    }
+
+    const sig = buildProjectEventSignature(project.id);
+    if (!sig) {
+      res.status(503).json({ success: false, error: "ยังไม่ได้ตั้งค่ากุญแจเข้ารหัส Event" });
+      return;
+    }
+
+    const proto = (req.header("x-forwarded-proto") || req.protocol || "https")
+      .split(",")[0]
+      .trim();
+    const host = (req.header("x-forwarded-host") || req.get("host") || "")
+      .split(",")[0]
+      .trim();
+    const baseUrl = (process.env.PUBLIC_API_URL || `${proto}://${host}`).replace(/\/$/, "");
+    const query = `projectId=${encodeURIComponent(project.id)}&sig=${encodeURIComponent(sig)}`;
+
+    res.json({
+      success: true,
+      data: {
+        eventPath: `/botnoi/events?${query}`,
+        eventSubscribeUrl: `${baseUrl}/api/botnoi/events?${query}`,
+      },
+    });
   } catch (err) {
     next(err);
   }
