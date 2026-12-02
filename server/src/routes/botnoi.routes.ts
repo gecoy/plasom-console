@@ -38,3 +38,5 @@ botnoiRouter.post(
   botnoiApiLimiter,
   sendBotnoiProjectReply
 );
+
+export default botnoiRouter;

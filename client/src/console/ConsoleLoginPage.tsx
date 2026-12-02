@@ -37,6 +37,23 @@ const PASSWORD_RULES: { key: string; label: string; test: (pw: string) => boolea
   { key: 'digit', label: 'มีตัวเลข (0-9) อย่างน้อย 1 ตัว', test: (pw) => /[0-9]/.test(pw) },
 ];
 
+/** แปลงค่า error ทุกรูปแบบจาก API/Server ให้เป็นข้อความ string เสมอ (ป้องกัน React Error #31) */
+function extractErrorMessage(rawErr: unknown, fallback: string): string {
+  if (typeof rawErr === 'string' && rawErr.trim()) {
+    return rawErr;
+  }
+  if (rawErr && typeof rawErr === 'object') {
+    const errObj = rawErr as Record<string, any>;
+    if (typeof errObj.message === 'string' && errObj.message.trim()) {
+      return errObj.message;
+    }
+    if (typeof errObj.error === 'string' && errObj.error.trim()) {
+      return errObj.error;
+    }
+  }
+  return fallback;
+}
+
 export function ConsoleLoginPage() {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
@@ -82,27 +99,34 @@ export function ConsoleLoginPage() {
           login(res.data.data.token, res.data.data.user);
           navigate('/projects');
         } else {
-          setError(res.data.error || 'สมัครสมาชิกไม่สำเร็จ');
+          setError(extractErrorMessage(res.data.error, 'สมัครสมาชิกไม่สำเร็จ'));
         }
       } else {
         const res = await api.post<ApiResponse<{ token: string; user: User }>>('/auth/login', {
           phone,
           password,
         });
+
         if (res.data.success) {
           login(res.data.data.token, res.data.data.user);
           navigate('/projects');
         } else {
-          setError(res.data.error || 'ข้อมูลเข้าสู่ระบบไม่ถูกต้อง');
+          setError(extractErrorMessage(res.data.error, 'ข้อมูลเข้าสู่ระบบไม่ถูกต้อง'));
         }
       }
     } catch (err: any) {
-      setError(
-        err.response?.data?.error ||
-          (mode === 'register'
-            ? 'ไม่สามารถสมัครสมาชิกได้ กรุณาตรวจสอบข้อมูล'
-            : 'ข้อมูลเข้าสู่ระบบไม่ถูกต้อง')
-      );
+      const rawErr = err.response?.data?.error;
+      const fallbackMsg =
+        mode === 'register'
+          ? 'ไม่สามารถสมัครสมาชิกได้ กรุณาตรวจสอบข้อมูล'
+          : 'ข้อมูลเข้าสู่ระบบไม่ถูกต้อง';
+
+      const msg =
+        typeof rawErr === 'string'
+          ? rawErr
+          : rawErr?.message || err.response?.data?.message || fallbackMsg;
+
+      setError(String(msg));
     } finally {
       setIsLoading(false);
     }
@@ -221,7 +245,7 @@ export function ConsoleLoginPage() {
                 <div>
                   <div className="text-xs font-bold text-white">Instant Webhook Sync</div>
                   <div className="text-[11px] text-slate-400">
-                    เชื่อม Chatbot & Voicebot ได้ในไม่กี่คลิก
+                    เชื่อม Chatbot &amp; Voicebot ได้ในไม่กี่คลิก
                   </div>
                 </div>
               </div>
@@ -269,7 +293,7 @@ export function ConsoleLoginPage() {
                 {error && (
                   <div className="p-3.5 bg-rose-950/70 border border-rose-800/80 rounded-xl text-xs text-rose-200 flex items-start gap-2.5">
                     <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
-                    <span className="leading-relaxed">{error}</span>
+                    <span className="leading-relaxed">{String(error)}</span>
                   </div>
                 )}
 
@@ -457,7 +481,7 @@ export function ConsoleLoginPage() {
                 <div className="lg:hidden pt-4 border-t border-slate-800/80 flex items-center justify-center gap-4 text-[11px] text-slate-400">
                   <span className="inline-flex items-center gap-1">
                     <Bot className="w-3.5 h-3.5 text-orange-400" />
-                    AI Chatbot & Voice
+                    AI Chatbot &amp; Voice
                   </span>
                   <span>•</span>
                   <span className="inline-flex items-center gap-1">
