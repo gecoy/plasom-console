@@ -20,6 +20,7 @@ import {
   FolderKanban,
   ArrowLeft,
   Sparkles,
+  BookOpen,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -41,10 +42,11 @@ import { TicketsTab } from './tabs/TicketsTab';
 import { ConversationsTab } from './tabs/ConversationsTab';
 import { SatisfactionTab } from './tabs/SatisfactionTab';
 import { TechniciansTab } from './tabs/TechniciansTab';
+import { SetupGuideTab } from './tabs/SetupGuideTab';
 import { belongsToProject, averageRating, avatarInitial } from './tabs/tabUtils';
 import { AuroraBackground, GlowingCard, ShimmerLink } from '../components/ui/twenty-first';
 
-type TabKey = 'tickets' | 'conversations' | 'satisfaction' | 'technicians';
+type TabKey = 'tickets' | 'conversations' | 'satisfaction' | 'technicians' | 'guide';
 
 interface NavMenuItem {
   key: TabKey;
@@ -275,6 +277,9 @@ export function ConsoleLayout() {
       ? '—'
       : mockTechsCount;
 
+  const hasBoundChatbot = Boolean(currentProject.botnoiBotId?.trim()) &&
+    !/^(auto-|bn-)/i.test(currentProject.botnoiBotId.trim());
+
   const menuItems: NavMenuItem[] = [
     {
       key: 'tickets',
@@ -313,10 +318,14 @@ export function ConsoleLayout() {
       icon: Wrench,
       badge: techsCount,
     },
+    {
+      key: 'guide',
+      label: 'คู่มือเชื่อม AI & ทดสอบ',
+      shortLabel: 'คู่มือ AI',
+      icon: BookOpen,
+      badge: hasBoundChatbot ? 'ผูกแล้ว' : 'ตั้งค่า',
+    },
   ];
-
-  const hasBoundChatbot = Boolean(currentProject.botnoiBotId?.trim()) &&
-    !/^(auto-|bn-)/i.test(currentProject.botnoiBotId.trim());
 
   const webhookUrl = `${window.location.origin}/api/webhooks/${currentProject.id}`;
 
@@ -514,17 +523,19 @@ export function ConsoleLayout() {
                 </span>
 
                 {!sidebarCollapsed && item.badge !== undefined && (
-                  isBadgeLoading ? (
+                  isBadgeLoading && item.key !== 'guide' ? (
                     <span
                       aria-label="กำลังโหลดตัวเลขสรุป"
                       className="h-5 w-8 rounded-full skeleton-shimmer shrink-0"
                     />
                   ) : (
                     <span
-                      title={badgeFailure ? 'โหลดตัวเลขสรุปไม่สำเร็จ' : undefined}
+                      title={badgeFailure && item.key !== 'guide' ? 'โหลดตัวเลขสรุปไม่สำเร็จ' : undefined}
                       className={`px-2 py-0.5 rounded-full text-[11px] font-mono shrink-0 ${active
                           ? 'bg-orange-500 text-white font-semibold'
-                          : 'bg-slate-800/90 text-slate-400'
+                          : item.key === 'guide' && hasBoundChatbot
+                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                            : 'bg-slate-800/90 text-slate-400'
                         }`}
                     >
                       {safeBadgeValue(item.badge)}
@@ -538,9 +549,15 @@ export function ConsoleLayout() {
 
         {!sidebarCollapsed && (
           <div className="px-3 pb-3">
-            <div className="p-3.5 rounded-2xl bg-[#070b14] border border-slate-800/90 space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('guide')}
+              className="w-full text-left p-3.5 rounded-2xl bg-[#070b14] border border-slate-800/90 hover:border-orange-500/40 transition-colors space-y-2.5 cursor-pointer group"
+            >
               <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-slate-300">สถานะ AI ประจำสาขา</span>
+                <span className="font-semibold text-slate-300 group-hover:text-white transition-colors">
+                  สถานะ AI ประจำสาขา
+                </span>
                 <span className={`inline-flex items-center gap-1 font-mono ${hasBoundChatbot ? "text-emerald-400" : "text-slate-500"}`}>
                   <span className={`w-1.5 h-1.5 rounded-full ${hasBoundChatbot ? "bg-emerald-400 animate-pulse" : "bg-slate-600"}`} />
                   {hasBoundChatbot ? "LIVE" : "NOT LINKED"}
@@ -570,7 +587,14 @@ export function ConsoleLayout() {
                   </span>
                 </div>
               </div>
-            </div>
+              <div className="pt-1 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-orange-400 group-hover:text-orange-300 font-medium">
+                <span className="inline-flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span>คลิกดูคู่มือผูกบอท &amp; ทดสอบ</span>
+                </span>
+                <span>→</span>
+              </div>
+            </button>
           </div>
         )}
 
@@ -693,14 +717,14 @@ export function ConsoleLayout() {
                         <span>{item.label}</span>
                       </span>
                       {item.badge !== undefined && (
-                        isBadgeLoading ? (
+                        isBadgeLoading && item.key !== 'guide' ? (
                           <span
                             aria-label="กำลังโหลดตัวเลขสรุป"
                             className="h-5 w-8 rounded-full skeleton-shimmer"
                           />
                         ) : (
                           <span
-                            title={badgeFailure ? 'โหลดตัวเลขสรุปไม่สำเร็จ' : undefined}
+                            title={badgeFailure && item.key !== 'guide' ? 'โหลดตัวเลขสรุปไม่สำเร็จ' : undefined}
                             className={`px-2 py-0.5 rounded-full text-xs font-mono ${active ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-400'
                               }`}
                           >
@@ -865,11 +889,17 @@ export function ConsoleLayout() {
             {activeTab === 'conversations' && <ConversationsTab project={currentProject} />}
             {activeTab === 'satisfaction' && <SatisfactionTab project={currentProject} />}
             {activeTab === 'technicians' && <TechniciansTab project={currentProject} />}
+            {activeTab === 'guide' && (
+              <SetupGuideTab
+                project={currentProject}
+                onNavigateTab={(tab) => setActiveTab(tab)}
+              />
+            )}
           </div>
         </main>
 
         <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#090e1c]/95 backdrop-blur-xl border-t border-slate-800/90 px-2 py-1.5">
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-5 gap-1">
             {menuItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.key;
