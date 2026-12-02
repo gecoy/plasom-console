@@ -308,7 +308,7 @@ function isTicketSlaOverdue(t: ExtendedTicket, nowMs: number, todayStr: string):
     const created = Date.parse(t.createdAt);
     if (!Number.isNaN(created) && nowMs - created > SLA_SUBMITTED_MS) return true;
   }
-  return Boolean(t.preferredDate) && t.preferredDate < todayStr;
+  return /^\d{4}-\d{2}-\d{2}$/.test(t.preferredDate || '') && t.preferredDate < todayStr;
 }
 
 /** เบอร์ที่โทรออกได้จริง (ไม่ว่าง ไม่มีตัว x และไม่ใช่เบอร์ปิดบัง 0000000) */
@@ -1163,7 +1163,8 @@ export function TicketsTab({ project }: Props) {
     : [];
   const invoiceDraftTotal = sumInvoiceItems(invoiceDraft);
   // ร่างต่างจากที่บันทึกในระบบหรือไม่ (กันเข้าใจผิดว่าบันทึกแล้ว)
-  const isInvoiceDirty = selectedTicket
+  const isInvoiceDirty =
+    selectedTicket && invoiceDraftState?.ticketId === selectedTicket.id
     ? JSON.stringify(
         invoiceDraft
           .map((it) => ({ name: it.name.trim(), qty: Number(it.qty) || 0, price: Number(it.price) || 0 }))
@@ -1194,7 +1195,11 @@ export function TicketsTab({ project }: Props) {
       return;
     }
     // extraFields ฝั่งเซิร์ฟเวอร์จะถูกแทนที่ทั้งก้อน จึงต้องรวมของเดิมทุกครั้ง
-    const mergedExtra: Record<string, unknown> = { ...(ticket.extraDetails || {}), _invoiceItems: items };
+    // เติมคีย์ระบบที่อาจหายจากข้อมูลบนจอ (เช่นใบงานที่เพิ่งเปิดใหม่) กันช่องทาง/ความเร่งด่วนถูกล้างทิ้ง
+    const baseExtra: Record<string, unknown> = { ...(ticket.extraDetails || {}) };
+    if (baseExtra._channel === undefined && ticket.channel) baseExtra._channel = ticket.channel;
+    if (baseExtra._priority === undefined && ticket.priority) baseExtra._priority = ticket.priority;
+    const mergedExtra: Record<string, unknown> = { ...baseExtra, _invoiceItems: items };
     if (Object.keys(mergedExtra).length > 30) {
       showToast('ข้อมูลเพิ่มเติมของใบงานเกิน 30 ฟิลด์ บันทึกไม่ได้', 'error');
       return;
@@ -1509,7 +1514,7 @@ export function TicketsTab({ project }: Props) {
   const handleOpenAssignModal = (ticket: ExtendedTicket) => {
     setAssigningTicket(ticket);
     setAssignTechName(ticket.assignedTechName || (projectTechs[0]?.name || ''));
-    setAssignDate(ticket.preferredDate || new Date().toISOString().slice(0, 10));
+    setAssignDate(ticket.preferredDate || getTodayLocalDateStr());
     setAssignTimeSlot(ticket.timeSlot || '09:00 - 12:00 น. (ช่วงเช้า)');
   };
 
@@ -1615,7 +1620,7 @@ export function TicketsTab({ project }: Props) {
     if (!project.id.startsWith('proj-')) {
       updateProjectTicketApi(project.id, closingTicket.id, {
         status: 'COMPLETED',
-        note: `${closingNotes} (ยอด ${closingCost} บาท)`,
+        note: `${closingNotes.trim().slice(0, 450)} (ยอด ${closingCost || 0} บาท)`.slice(0, 500),
       }).catch(handleSyncError);
     }
 
@@ -1713,7 +1718,12 @@ export function TicketsTab({ project }: Props) {
       address: createAddress.trim() || 'ที่อยู่ระบุในใบงาน',
       status: createAssignedTech ? 'ASSIGNED' : 'PENDING',
       assignedTechName: createAssignedTech || undefined,
-      extraDetails: cleanedExtra,
+      // ใช้ extraFields จากระบบ (มี _channel/_priority/_timeSlot) ให้ตรงกับฐานข้อมูล
+      extraDetails:
+        createdDb?.extraFields && typeof createdDb.extraFields === 'object'
+          ? createdDb.extraFields
+          : { ...cleanedExtra, _channel: createChannel, _priority: createPriority, _timeSlot: createTimeSlot },
+      createdAt: createdDb?.createdAt ? String(createdDb.createdAt) : new Date().toISOString(),
       internalNotes: [
         {
           id: `note-${Date.now()}`,
@@ -1785,7 +1795,7 @@ export function TicketsTab({ project }: Props) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `ใบงาน_${project.name}_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `ใบงาน_${project.name}_${getTodayLocalDateStr()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1833,7 +1843,7 @@ export function TicketsTab({ project }: Props) {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>รายงานใบงาน_${project.name}_${new Date().toISOString().slice(0, 10)}</title>
+          <title>รายงานใบงาน_${project.name}_${getTodayLocalDateStr()}</title>
           <meta charset="utf-8" />
           <style>
             @media print {
@@ -4311,6 +4321,7 @@ export function TicketsTab({ project }: Props) {
                 <textarea
                   rows={3}
                   value={closingNotes}
+                  maxLength={450}
                   onChange={(e) => setClosingNotes(e.target.value)}
                   className="w-full p-3 rounded-xl bg-[#0b0f19] border border-slate-700 text-slate-100 focus:border-orange-500 focus:outline-none"
                 />
