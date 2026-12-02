@@ -18,15 +18,14 @@ import {
   PauseCircle,
   CheckCircle2,
   XCircle,
-  AlertCircle,
   Star,
   Search,
-  Filter,
   Award,
-  TrendingUp,
   Copy,
   Save,
   RefreshCw,
+  FileSpreadsheet,
+  AlertTriangle,
 } from 'lucide-react';
 import type { BotFeatures, ProjectItem, TechnicianItem } from '../mockConsoleData';
 import { removeProjectFromCache, saveNewProject } from '../mockConsoleData';
@@ -39,10 +38,25 @@ import {
   deleteProjectTechnicianApi,
   getApiErrorMessage,
   rotateWebhookSecretApi,
+  readCachedTickets,
   updateProjectApi,
 } from '../consoleApi';
 import { BotnoiBotPicker } from '../BotnoiBotPicker';
+import api from '../../lib/api';
 
+// API ใบงานแบ่งหน้า (ค่าเริ่มต้น 25 ใบ สูงสุด 100 ใบ/หน้า) ต้องดึงต่อกันจนครบ ไม่งั้นนับงานช่างไม่ครบ
+async function fetchAllProjectTickets(projectId: string): Promise<any[]> {
+  const all: any[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const res = await api.get(`/projects/${projectId}/tickets`, { params: { page, limit: 100 } });
+    const payload = res.data?.data;
+    const list: any[] = Array.isArray(payload) ? payload : Array.isArray(payload?.tickets) ? payload.tickets : [];
+    all.push(...list);
+    const total = Number(res.data?.total);
+    if (list.length < 100 || (Number.isFinite(total) && all.length >= total)) break;
+  }
+  return all;
+}
 
 interface Props {
   project: ProjectItem;
@@ -54,6 +68,7 @@ export interface ExtendedTechnician extends Omit<TechnicianItem, 'status'> {
   status: TechStatus;
   phone?: string;
   lineId?: string;
+  area?: string;
   rating?: number;
   reviewCount?: number;
   completedJobs?: number;
@@ -128,6 +143,7 @@ function mapApiTech(t: any, projectId: string): ExtendedTechnician {
     name: t.name,
     specialty: t.specialty || 'ช่างประจำร้าน',
     phone: t.phone || '-',
+    // ฐานข้อมูลไม่มีช่อง lineId: ฟอร์มบันทึก LINE ID ไว้ในฟิลด์ area จึงต้องอ่านกลับจาก area
     lineId: t.area && t.area !== '-' ? t.area : '',
     activeJobs: Number(t.activeJobs ?? t._count?.tickets ?? 0),
     status,
@@ -178,6 +194,24 @@ export function TechniciansTab({ project }: Props) {
 
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState('');
+  const [projectTickets, setProjectTickets] = useState<any[]>(() => readCachedTickets(project.id));
+  useEffect(() => {
+    if (isDemo) return;
+    let cancelled = false;
+    fetchAllProjectTickets(project.id)
+      .then((rows) => {
+        if (!cancelled) setProjectTickets(rows);
+      })
+      .catch(() => {
+        // ใช้ข้อมูลจาก cache ต่อไป
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemo, project.id]);
+  const [deleteProjectText, setDeleteProjectText] = useState('');
+  const [showDeleteProject, setShowDeleteProject] = useState(false);
+  const [deletingProject, setDeletingProject] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | TechStatus>('ALL');
 
   // Modal States
@@ -285,6 +319,7 @@ export function TechniciansTab({ project }: Props) {
     try {
       const result = await rotateWebhookSecretApi(project.id);
       setRotatedWebhookSecret(result.webhookSecret);
+      sessionStorage.setItem(`plasom_webhook_secret_${project.id}`, result.webhookSecret);
       showToast('สุ่ม Webhook Secret ใหม่แล้ว กรุณาอัปเดตรหัสนี้บน Botnoi ทันที');
     } catch (err) {
       showToast(getApiErrorMessage(err, 'สุ่ม Webhook Secret ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง'), 'error');
@@ -438,17 +473,31 @@ export function TechniciansTab({ project }: Props) {
     }
   };
 
-  // Simulate Line Dispatch Notification (ข้อ 6)
-  const handleSendNotification = (tech: ExtendedTechnician) => {
-    if (tech.status === 'INACTIVE') {
-      showToast(`⚠️ ช่าง "${tech.name}" กำลังพักงาน/ปิดใช้งานอยู่ ไม่สามารถส่งงานได้`, 'error');
-      return;
-    }
-    showToast(
-      `📲 ส่งข้อความแจ้งเตือนผ่าน LINE (${tech.lineId || 'LINE Official'}) ไปยัง "${tech.name}" เรียบร้อยแล้ว`,
-      'success'
-    );
+  // Copy work summary for technician to paste into LINE
+  const handleSendNotification = async (tech: ExtendedTechnician) => {
+    if (tech.status === 'INACTIVE') { showToast('ช่างนี้ปิดรับงานอยู่', 'error'); return; }
+    try {
+      let rows = readCachedTickets(project.id);
+      try { rows = await fetchAllProjectTickets(project.id); setProjectTickets(rows); } catch { /* use cache */ }
+      const jobs = rows.filter((t:any) => (t.technicianId===tech.id || t.technician?.id===tech.id || t.assignedTechnicianId===tech.id || t.assignedTo?.id===tech.id || t.technicianName===tech.name) && !['COMPLETED','CANCELLED','CANCELED','DONE','CLOSED'].includes(String(t.status||'').toUpperCase()));
+      const date = new Intl.DateTimeFormat('th-TH-u-ca-buddhist',{dateStyle:'long'}).format(new Date());
+      const content = 'สรุปงาน '+tech.name+' • '+date+'\nจำนวนงานที่รับผิดชอบ: '+jobs.length+' งาน\n\n'+(jobs.length ? jobs.map((t:any)=>[
+        'ใบงาน: '+(t.trackingCode||t.ticketCode||(String(t.id||'').startsWith('CC-')?t.id:'CC-'+String(t.id||'').slice(-8).toUpperCase())),
+        'ลูกค้า: '+(t.customerName||t.customer?.name||'-'),
+        'อุปกรณ์: '+(t.brand||t.equipment||t.subject||'-'),
+        'ปัญหา: '+(t.symptom||t.description||'-'),
+        'สถานที่: '+(t.address||t.location||'-'),
+        'นัดหมาย: '+(t.preferredDate||t.appointmentDate ? new Date(t.preferredDate||t.appointmentDate).toLocaleDateString('th-TH') : '-')
+      ].join('\n')).join('\n\n') : 'วันนี้ไม่มีงานค้างที่ได้รับมอบหมาย');
+      await navigator.clipboard.writeText(content);
+      showToast('คัดลอกสรุปงานแล้ว ให้นำไปส่งใน LINE');
+    } catch { showToast('คัดลอกสรุปงานไม่สำเร็จ','error'); }
   };
+
+  const getOpenJobCount = (tech: ExtendedTechnician) => projectTickets.filter((ticket:any) => (ticket.technicianId===tech.id || ticket.technician?.id===tech.id || ticket.assignedTechnicianId===tech.id || ticket.assignedTo?.id===tech.id || ticket.technicianName===tech.name) && ['RECEIVED','IN_PROGRESS'].includes(String(ticket.status||'').toUpperCase())).length;
+
+  const exportTechniciansCsv = () => { const rows = [['ชื่อช่าง','เบอร์โทร','LINE ID','ทักษะ','สถานะ','จำนวนงานคงค้าง'], ...allProjectTechs.map(t => [t.name,t.phone||'',t.lineId||'',t.specialty,t.status,getOpenJobCount(t)])]; const cell=(v:unknown)=>{ let x=String(v??''); if(/^[=+@\t\r]/.test(x)||/^-./.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; }; const csv='\uFEFF'+rows.map(r=>r.map(cell).join(',')).join('\r\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download='technicians.csv'; a.click(); URL.revokeObjectURL(a.href); };
+  const handleDeleteProject = async () => { if (deleteProjectText !== project.name) return; setDeletingProject(true); try { await api.delete('/projects/'+project.id); removeProjectFromCache(project.id,user?.id); window.location.assign('/projects'); } catch (err) { showToast(getApiErrorMessage(err,'ลบโปรเจกต์ไม่สำเร็จ'),'error'); setDeletingProject(false); } };
 
   // Append Quick Skill Tag
   const handleAppendSkill = (skill: string, isEdit = false) => {
@@ -614,7 +663,7 @@ export function TechniciansTab({ project }: Props) {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ค้นหาชื่อช่าง, ความถนัด, เบอร์โทร หรือ LINE ID..."
+            placeholder="ค้นหาชื่อช่าง, ความถนัด, พื้นที่, เบอร์โทร หรือ LINE ID..."
             className="w-full pl-10 pr-8 h-[38px] rounded-xl bg-[#070b14]/90 border border-slate-700/80 text-xs text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:ring-1 focus:ring-orange-500/25 focus:outline-none transition-all"
           />
           {searchQuery && (
@@ -654,6 +703,17 @@ export function TechniciansTab({ project }: Props) {
             );
           })}
         </div>
+
+        {/* ส่งออกรายชื่อช่าง (ต่อท้ายแถบเครื่องมือเดิม) */}
+        <button
+          type="button"
+          onClick={exportTechniciansCsv}
+          disabled={allProjectTechs.length === 0}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 h-[38px] rounded-xl border border-slate-700/80 bg-[#070b14]/90 text-xs font-semibold text-slate-200 hover:text-white hover:border-orange-500/50 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+          <span>ส่งออกรายชื่อช่าง (CSV)</span>
+        </button>
       </div>
 
       {/* Technician Cards Grid */}
@@ -783,18 +843,18 @@ export function TechniciansTab({ project }: Props) {
                       <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
                         <span>คิวงานวันนี้</span>
                         <span className="font-medium text-slate-200">
-                          {tech.activeJobs} / {tech.maxDailyJobs || 4} เคส
+                          {getOpenJobCount(tech)} / {tech.maxDailyJobs || 4} เคส
                         </span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
-                            tech.activeJobs >= (tech.maxDailyJobs || 4)
+                            getOpenJobCount(tech) >= (tech.maxDailyJobs || 4)
                               ? 'bg-amber-400'
                               : 'bg-orange-500'
                           }`}
                           style={{
-                            width: `${Math.min(100, (tech.activeJobs / (tech.maxDailyJobs || 4)) * 100)}%`,
+                            width: `${Math.min(100, (getOpenJobCount(tech) / (tech.maxDailyJobs || 4)) * 100)}%`,
                           }}
                         />
                       </div>
@@ -846,6 +906,7 @@ export function TechniciansTab({ project }: Props) {
           })}
         </div>
       )}
+
 
       {/* Bot Connection Settings Box (Navy Theme) */}
       <div className="bg-[#111827] p-6 rounded-2xl border border-slate-800 shadow-sm space-y-4">
@@ -1091,6 +1152,70 @@ export function TechniciansTab({ project }: Props) {
           )}
         </div>
       </div>
+
+      {/* โซนอันตราย: ลบโปรเจกต์ร้านค้านี้ (ท้ายสุด ใต้กล่องการผูกบอท) */}
+      {!isDemo && (
+        <div className="p-6 rounded-2xl border border-red-500/40 bg-red-950/20 space-y-3">
+          <div className="flex items-center gap-2 text-red-300">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            <h3 className="text-base font-bold">โซนอันตราย: ลบโปรเจกต์ร้านค้านี้</h3>
+          </div>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            การลบร้านค้าจะลบข้อมูลใบงาน ช่าง และการเชื่อมต่อบอทของร้าน <b className="text-white">{project.name}</b> ออกจากระบบถาวร
+            และไม่สามารถกู้คืนได้
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteProjectText('');
+              setShowDeleteProject(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>ลบร้านค้านี้ถาวร</span>
+          </button>
+        </div>
+      )}
+
+      {showDeleteProject && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-red-500/30 bg-[#111827] p-6 space-y-4 text-white">
+            <h3 className="font-bold text-lg text-red-300">ลบร้านค้านี้ถาวร</h3>
+            <p className="text-sm text-slate-300">
+              พิมพ์ชื่อร้าน <b className="text-white">{project.name}</b> ให้ตรงทุกตัวอักษรเพื่อยืนยันการลบ
+            </p>
+            <input
+              value={deleteProjectText}
+              onChange={(e) => setDeleteProjectText(e.target.value)}
+              placeholder={project.name}
+              aria-label="พิมพ์ชื่อร้านเพื่อยืนยันการลบ"
+              className="w-full rounded-lg bg-[#0b0f19] border border-slate-700 p-3 text-sm focus:border-red-500 focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDeleteProject(false);
+                  setDeleteProjectText('');
+                }}
+                disabled={deletingProject}
+                className="px-4 py-2 rounded-lg bg-slate-800 text-sm cursor-pointer disabled:opacity-40"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={deleteProjectText !== project.name || deletingProject}
+                onClick={handleDeleteProject}
+                className="px-4 py-2 rounded-lg bg-red-600 text-sm font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {deletingProject ? 'กำลังลบ...' : 'ยืนยันลบถาวร'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: เพิ่มช่างใหม่ (2-Column Wide Layout — No Scrollbar) */}
       {isAddModalOpen && (
