@@ -5,6 +5,7 @@ import {
   handleBotnoiEvent,
   parseBotnoiEvent,
   parseReviewPostback,
+  parseReviewSkip,
   parseTypedRating,
 } from "../src/controllers/botnoi.controller";
 import {
@@ -89,7 +90,8 @@ test("buildReviewRequestMessage: ปุ่ม 5 ตัวเลือก ใส�
   const msg = buildReviewRequestMessage("CC-20261126-AB12") as any;
   assert.equal(msg.type, "quick_reply");
   assert.equal(msg.quick_reply_choices.length, 5);
-  assert.equal(msg.quick_reply_choices[0].data, "plasom_review:CC-20261126-AB12:5");
+  assert.equal(msg.quick_reply_choices[0].data, "ได้รับคะแนน 5 ดาว งาน CC-20261126-AB12");
+  assert.ok(msg.quick_reply_choices.every((c: any) => !c.data.includes("plasom_review")));
   assert.ok(msg.quick_reply_choices.every((c: any) => c.label.length <= 20));
 });
 
@@ -639,7 +641,7 @@ test("buildCommentRequestMessage: มีปุ่มข้ามที่ผู�
   const msg = buildCommentRequestMessage("CC-20261126-AB12", 5) as any;
   assert.equal(msg.type, "quick_reply");
   assert.match(msg.text, /5 ดาว/);
-  assert.equal(msg.quick_reply_choices[0].data, "plasom_review_skip:CC-20261126-AB12");
+  assert.equal(msg.quick_reply_choices[0].data, "ไม่มีคำติชมเพิ่มเติม งาน CC-20261126-AB12");
 });
 
 test("linkBotnoiChatToTicket: ลูกค้าที่มีใบงานเก่าเปิดอยู่ แจ้งซ่อมเพิ่ม -> หาห้องจากแชทในใบงานเก่า", async () => {
@@ -765,4 +767,18 @@ test("matchShopParticle: ร้านที่ทักทายลงท้า�
   assert.equal(female.quick_reply_choices[0].label, "ไม่มีค่ะ");
   const male = buildReviewRequestMessage("CC-1") as any;
   assert.ok(male.text.includes("ครับ"));
+});
+
+test("parseReviewPostback / parseReviewSkip: อ่านได้ทั้งข้อความแบบใหม่ (ภาษาคน) และรหัสแบบเดิม", () => {
+  assert.deepEqual(parseReviewPostback("ได้รับคะแนน 4 ดาว งาน CC-20261203-0SMX"), {
+    trackingCode: "CC-20261203-0SMX",
+    rating: 4,
+  });
+  assert.equal(parseReviewPostback("ได้รับคะแนน 9 ดาว งาน CC-1"), null);
+  assert.deepEqual(parseReviewPostback("plasom_review:CC-1:3"), { trackingCode: "CC-1", rating: 3 });
+  assert.equal(parseReviewSkip("ไม่มีคำติชมเพิ่มเติม งาน CC-20261203-0SMX"), "CC-20261203-0SMX");
+  assert.equal(parseReviewSkip("plasom_review_skip:CC-1"), "CC-1");
+  assert.equal(parseReviewSkip("สวัสดี"), null);
+  const skipBtn = (buildCommentRequestMessage("CC-9", 5) as any).quick_reply_choices[0];
+  assert.equal(parseReviewSkip(skipBtn.data), "CC-9");
 });

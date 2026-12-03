@@ -6,6 +6,18 @@ const REQUEST_TIMEOUT_MS = 8000;
 export const REVIEW_POSTBACK_PREFIX = "plasom_review";
 export const REVIEW_SKIP_COMMENT_PREFIX = "plasom_review_skip";
 
+/**
+ * Botnoi ตอบข้อมูลของปุ่ม (postback) กลับเข้าแชท LINE ตรงๆ ลูกค้าจึงเห็นข้อความนี้
+ * จึงใช้ข้อความภาษาคนแทนรหัส plasom_review:... (ระบบยังอ่านรูปแบบเดิมได้ สำหรับปุ่มที่ส่งไปก่อนแล้ว)
+ */
+export function buildReviewPostbackData(trackingCode: string, rating: number): string {
+  return `ได้รับคะแนน ${rating} ดาว งาน ${trackingCode}`;
+}
+
+export function buildReviewSkipPostbackData(trackingCode: string): string {
+  return `ไม่มีคำติชมเพิ่มเติม งาน ${trackingCode}`;
+}
+
 export type BotnoiSource = {
   source_channel: string;
   source_type: string;
@@ -177,7 +189,7 @@ export function buildReviewRequestMessage(
     quick_reply_choices: Array.from({ length: 5 }, (_, idx) => 5 - idx).map((star) => ({
       type: "postback" as const,
       label: `${"⭐".repeat(star)} ${star}`,
-      data: `${REVIEW_POSTBACK_PREFIX}:${trackingCode}:${star}`,
+      data: buildReviewPostbackData(trackingCode, star),
     })),
   };
 }
@@ -198,7 +210,7 @@ export function buildCommentRequestMessage(
       {
         type: "postback",
         label: matchShopParticle("ไม่มีครับ", greeting),
-        data: `${REVIEW_SKIP_COMMENT_PREFIX}:${trackingCode}`,
+        data: buildReviewSkipPostbackData(trackingCode),
       },
     ],
   };

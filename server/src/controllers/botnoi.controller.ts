@@ -141,6 +141,8 @@ function projectSignatureMatches(projectId: string, suppliedSig?: string | null)
 
 export function parseReviewPostback(data: string | null | undefined) {
   if (!data) return null;
+  const readable = data.trim().match(/^ได้รับคะแนน ([1-5]) ดาว งาน (\S+)$/);
+  if (readable) return { trackingCode: readable[2], rating: Number(readable[1]) };
   const [prefix, trackingCode, star] = data.split(":");
   if (prefix !== REVIEW_POSTBACK_PREFIX || !trackingCode) return null;
   const rating = Number(star);
@@ -150,6 +152,8 @@ export function parseReviewPostback(data: string | null | undefined) {
 
 export function parseReviewSkip(data: string | null | undefined): string | null {
   if (!data) return null;
+  const readable = data.trim().match(/^ไม่มีคำติชมเพิ่มเติม งาน (\S+)$/);
+  if (readable) return readable[1];
   const [prefix, trackingCode] = data.split(":");
   return prefix === REVIEW_SKIP_COMMENT_PREFIX && trackingCode ? trackingCode : null;
 }
