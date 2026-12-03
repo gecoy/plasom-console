@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Sparkles,
@@ -22,6 +22,8 @@ import {
   X,
   LogOut,
   LogIn,
+  ChevronDown,
+  FolderKanban,
   Webhook,
   Activity,
 } from 'lucide-react';
@@ -141,6 +143,25 @@ export function LandingConsolePage() {
   const [activeIndustry, setActiveIndustry] = useState<DemoIndustryKey>('air');
   const [activeNav, setActiveNav] = useState<'hero' | 'demo' | 'flow' | 'features' | 'start'>('hero');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // เมนูบัญชีแบบ dropdown (แทนป้ายชื่อ + ปุ่มไปโปรเจกต์ + ปุ่มออกจากระบบ ที่เคยล้นกรอบ)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!accountMenuRef.current?.contains(e.target as Node)) setAccountMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [accountMenuOpen]);
 
   const currentDemo = INDUSTRY_DEMOS[activeIndustry];
 
@@ -227,24 +248,55 @@ export function LandingConsolePage() {
             {/* Right Auth Controls (Desktop/Tablet) */}
             <div className="hidden md:flex items-center gap-2.5 shrink-0">
               {user ? (
-                <>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 font-medium max-w-[160px] truncate">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                    <span className="truncate">สวัสดี, {user.name}</span>
-                  </span>
-                  <ShimmerLink to="/projects" className="px-4 py-2 text-xs sm:text-sm">
-                    <span>ไปที่โปรเจกต์ของฉัน</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </ShimmerLink>
+                <div ref={accountMenuRef} className="relative">
                   <button
                     type="button"
-                    onClick={logout}
-                    className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                    title="ออกจากระบบ"
+                    onClick={() => setAccountMenuOpen((prev) => !prev)}
+                    aria-haspopup="menu"
+                    aria-expanded={accountMenuOpen}
+                    className="inline-flex items-center gap-2 max-w-[220px] pl-1.5 pr-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700 hover:border-orange-400/60 text-sm font-semibold text-white transition-colors cursor-pointer"
                   >
-                    <LogOut className="w-4 h-4" />
+                    <span className="relative w-7 h-7 shrink-0 rounded-full bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center text-xs font-bold">
+                      {user.name?.trim().charAt(0).toUpperCase() || 'U'}
+                      <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-900" />
+                    </span>
+                    <span className="truncate">{user.name}</span>
+                    <ChevronDown
+                      className={`w-4 h-4 shrink-0 text-slate-400 transition-transform ${accountMenuOpen ? 'rotate-180' : ''}`}
+                    />
                   </button>
-                </>
+                  {accountMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-2 w-56 rounded-2xl border border-slate-700 bg-[#0d1324] p-1.5 shadow-2xl"
+                    >
+                      <div className="px-3 py-2 text-xs text-slate-400 truncate">
+                        สวัสดี, <span className="text-slate-200">{user.name}</span>
+                      </div>
+                      <Link
+                        to="/projects"
+                        role="menuitem"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-100 hover:bg-orange-500/10 hover:text-orange-200 transition-colors"
+                      >
+                        <FolderKanban className="w-4 h-4 text-orange-400" />
+                        ไปที่โปรเจกต์ของฉัน
+                      </Link>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          logout();
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        ออกจากระบบ
+                      </button>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <>
                   <Link

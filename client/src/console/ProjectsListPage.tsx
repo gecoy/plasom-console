@@ -448,7 +448,7 @@ export function ProjectsListPage() {
                 <button
                   type="button"
                   onClick={() => setIsGuideOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-3 text-xs font-semibold text-slate-200 transition-colors hover:border-orange-400/50 hover:text-orange-200"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-3 text-xs font-semibold text-slate-200 transition-all duration-300 hover:-translate-y-0.5 hover:border-orange-400/50 hover:text-orange-200 cursor-pointer"
                 >
                   <BookOpen className="h-4 w-4 text-orange-300" />
                   คู่มือเตรียมบอทก่อนเริ่มใช้งาน
