@@ -7,7 +7,11 @@ import {
   parseReviewPostback,
   parseTypedRating,
 } from "../src/controllers/botnoi.controller";
-import { buildReviewRequestMessage } from "../src/services/botnoi.service";
+import {
+  buildCommentRequestMessage,
+  buildReviewRequestMessage,
+  matchShopParticle,
+} from "../src/services/botnoi.service";
 import { linkBotnoiChatToTicket, requestReviewForTicket } from "../src/lib/botnoiChat";
 import { mockRes, stubPrisma } from "./helpers";
 
@@ -120,7 +124,7 @@ test("handleBotnoiEvent: ยังไม่มีใบงาน -> พักแ
   let buffered: any;
   let pruned: any;
   const restore = stubPrisma({
-    project: { findFirst: async () => ({ id: "p1" }) },
+    project: { findFirst: async () => ({ id: "p1" }), findUnique: async () => ({ features: null, greetingMessage: "" }) },
     ticket: { findFirst: async () => null },
     review: { findFirst: async () => null },
     botnoiChatEvent: {
@@ -156,7 +160,7 @@ test("handleBotnoiEvent: ยังไม่มีใบงาน -> พักแ
 test("handleBotnoiEvent: มีใบงานที่ยังเปิดอยู่ -> บันทึกเข้า Message ของใบงาน", async () => {
   let saved: any;
   const restore = stubPrisma({
-    project: { findFirst: async () => ({ id: "p1" }) },
+    project: { findFirst: async () => ({ id: "p1" }), findUnique: async () => ({ features: null, greetingMessage: "" }) },
     ticket: {
       findFirst: async () => ({ id: "t1", status: "SUBMITTED", updatedAt: new Date() }),
     },
@@ -189,7 +193,7 @@ test("handleBotnoiEvent: กดปุ่มดาว -> สร้างรีว
   const savedToken = process.env.BOTNOI_CHANNEL_ACCESS_TOKEN;
   delete process.env.BOTNOI_CHANNEL_ACCESS_TOKEN; // ข้อความขอบคุณจะล้มแบบเงียบ ไม่กระทบรีวิว
   const restore = stubPrisma({
-    project: { findFirst: async () => ({ id: "p1" }) },
+    project: { findFirst: async () => ({ id: "p1" }), findUnique: async () => ({ features: null, greetingMessage: "" }) },
     ticket: {
       findFirst: async (args: any) =>
         args.where.trackingCode
@@ -290,12 +294,33 @@ test("linkBotnoiChatToTicket: ไม่มีเบอร์และมีห�
   }
 });
 
-test("requestReviewForTicket: ไม่มี token -> not_configured และไม่เรียก DB", async () => {
+test("requestReviewForTicket: ร้านไม่มี token และระบบไม่มี token -> not_configured ไม่ส่งข้อความ", async () => {
   const savedToken = process.env.BOTNOI_CHANNEL_ACCESS_TOKEN;
   delete process.env.BOTNOI_CHANNEL_ACCESS_TOKEN;
+  let updated = false;
+  const restore = stubPrisma({
+    ticket: {
+      findUnique: async () => ({
+        id: "t1",
+        trackingCode: "CC-20261126-AB12",
+        status: "COMPLETED",
+        botnoiSourceId: "U-cust",
+        botnoiChannel: "line",
+        reviewRequestedAt: null,
+        review: null,
+        project: { botnoiBotId: "bot-1", features: {}, greetingMessage: "" },
+      }),
+      update: async () => {
+        updated = true;
+        return {};
+      },
+    },
+  });
   try {
     assert.equal(await requestReviewForTicket("t1"), "not_configured");
+    assert.equal(updated, false);
   } finally {
+    restore();
     if (savedToken) process.env.BOTNOI_CHANNEL_ACCESS_TOKEN = savedToken;
   }
 });
@@ -361,7 +386,7 @@ test("handleBotnoiEvent: webhook echo ของข้อความพนัก
   const stored: any[] = [];
   const duplicateLookups: any[] = [];
   const restore = stubPrisma({
-    project: { findFirst: async () => ({ id: "p1" }) },
+    project: { findFirst: async () => ({ id: "p1" }), findUnique: async () => ({ features: null, greetingMessage: "" }) },
     ticket: {
       findFirst: async () => ({ id: "t1", status: "SUBMITTED", updatedAt: new Date() }),
     },
@@ -477,7 +502,7 @@ test("getProjectConversations: รวมแชทที่ยังไม่เ�
   const t0 = new Date("2026-11-26T09:00:00Z");
   const t1 = new Date("2026-11-26T09:05:00Z");
   const restore = stubPrisma({
-    project: { findFirst: async () => ({ id: "p1" }) },
+    project: { findFirst: async () => ({ id: "p1" }), findUnique: async () => ({ features: null, greetingMessage: "" }) },
     message: { aggregate: async () => ({ _max: { createdAt: t0 }, _count: { _all: 2 } }) },
     ticket: {
       aggregate: async () => ({ _max: { updatedAt: t0 }, _count: { _all: 1 } }),
@@ -527,7 +552,7 @@ test("getProjectConversations: รวมแชทที่ยังไม่เ�
 
 function commentTestStubs(pending: { id: string } | null, updates: any[]) {
   return stubPrisma({
-    project: { findFirst: async () => ({ id: "p1" }) },
+    project: { findFirst: async () => ({ id: "p1" }), findUnique: async () => ({ features: null, greetingMessage: "" }) },
     ticket: {
       findFirst: async (args: any) =>
         args.where?.review === null ? null : { id: "t1", status: "COMPLETED", updatedAt: new Date() },
@@ -728,4 +753,16 @@ test("Botnoi webhook เปิดใบงาน: extra_fields เป็นข�
   } finally {
     restore();
   }
+});
+
+test("matchShopParticle: ร้านที่ทักทายลงท้ายค่ะ ข้อความระบบเปลี่ยนเป็นค่ะ/คะ ส่วนร้านอื่นคงครับ", () => {
+  assert.equal(matchShopParticle("ขอบคุณครับ ดีไหมครับ นะครับ", "สวัสดีค่ะ ยินดีให้บริการค่ะ"), "ขอบคุณค่ะ ดีไหมคะ นะคะ");
+  assert.equal(matchShopParticle("ขอบคุณครับ", "สวัสดีครับ"), "ขอบคุณครับ");
+  assert.equal(matchShopParticle("ขอบคุณครับ", ""), "ขอบคุณครับ");
+  assert.equal(matchShopParticle("ขอบคุณครับ", "สวัสดีครับ/ค่ะ"), "ขอบคุณครับ");
+  const female = buildCommentRequestMessage("CC-1", 5, "สวัสดีค่ะ") as any;
+  assert.ok(!female.text.includes("ครับ"));
+  assert.equal(female.quick_reply_choices[0].label, "ไม่มีค่ะ");
+  const male = buildReviewRequestMessage("CC-1") as any;
+  assert.ok(male.text.includes("ครับ"));
 });
