@@ -888,7 +888,14 @@ export function ConsoleLayout() {
             {activeTab === 'tickets' && <TicketsTab project={currentProject} />}
             {activeTab === 'conversations' && <ConversationsTab project={currentProject} />}
             {activeTab === 'satisfaction' && <SatisfactionTab project={currentProject} />}
-            {activeTab === 'technicians' && <TechniciansTab project={currentProject} />}
+            {activeTab === 'technicians' && (
+                <TechniciansTab
+                  project={currentProject}
+                  onProjectUpdated={(updated) =>
+                    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+                  }
+                />
+              )}
             {activeTab === 'guide' && (
               <SetupGuideTab
                 project={currentProject}

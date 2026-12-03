@@ -61,6 +61,8 @@ async function fetchAllProjectTickets(projectId: string): Promise<any[]> {
 
 interface Props {
   project: ProjectItem;
+  /** แจ้ง Console ให้ใช้ข้อมูลร้านชุดใหม่ทันทีหลังบันทึก (เช่น คู่มือ AI สร้างคำสั่งบอทจากข้อความทักทายใหม่) */
+  onProjectUpdated?: (project: ProjectItem) => void;
 }
 
 export type TechStatus = 'AVAILABLE' | 'BUSY' | 'INACTIVE';
@@ -155,7 +157,7 @@ function mapApiTech(t: any, projectId: string): ExtendedTechnician {
   };
 }
 
-export function TechniciansTab({ project }: Props) {
+export function TechniciansTab({ project, onProjectUpdated }: Props) {
   const { user } = useAuth();
   const isDemo = project.id.startsWith('proj-');
 
@@ -298,6 +300,7 @@ export function TechniciansTab({ project }: Props) {
       });
       removeProjectFromCache(updatedProject.id, user?.id);
       saveNewProject(updatedProject, user?.id);
+      onProjectUpdated?.(updatedProject);
       setIsEditingProjectSettings(false);
       showToast('บันทึกการตั้งค่าร้านและบอทแล้ว');
     } catch (err) {
