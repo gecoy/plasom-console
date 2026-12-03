@@ -236,7 +236,7 @@ export async function requestReviewForTicket(ticketId: string): Promise<ReviewRe
       botnoiChannel: true,
       reviewRequestedAt: true,
       review: { select: { id: true } },
-      project: { select: { botnoiBotId: true, features: true } },
+      project: { select: { botnoiBotId: true, features: true, greetingMessage: true } },
     },
   });
 
@@ -257,7 +257,7 @@ export async function requestReviewForTicket(ticketId: string): Promise<ReviewRe
     source_type: "user",
     source_id: ticket.botnoiSourceId,
   };
-  const payload = [buildReviewRequestMessage(ticket.trackingCode)];
+  const payload = [buildReviewRequestMessage(ticket.trackingCode, ticket.project?.greetingMessage)];
 
   if (projectToken) {
     await pushMessages(cleanBotId, targetSource, payload, projectToken);

@@ -152,10 +152,28 @@ export async function listMyBots(tokenOverride?: string): Promise<unknown> {
   return botnoiRequest("GET", "/developer/platform-api/bot/my", undefined, tokenOverride);
 }
 
-export function buildReviewRequestMessage(trackingCode: string): BotnoiOutgoingMessage {
+/** ร้านที่ตั้งข้อความทักทายลงท้าย ค่ะ/คะ (และไม่มีคำว่า ครับ) ถือว่าบอทเป็นผู้หญิง */
+export function isFemaleGreeting(greeting?: string | null): boolean {
+  const g = greeting ?? "";
+  return /ค่ะ|คะ/.test(g) && !/ครับ/.test(g);
+}
+
+/** ปรับคำลงท้ายของข้อความระบบให้ตรงกับบอทของร้าน เพื่อไม่ให้ลูกค้าเห็นครับ/ค่ะสลับกัน */
+export function matchShopParticle(text: string, greeting?: string | null): string {
+  if (!isFemaleGreeting(greeting)) return text;
+  return text.replace(/ไหมครับ/g, "ไหมคะ").replace(/นะครับ/g, "นะคะ").replace(/ครับ/g, "ค่ะ");
+}
+
+export function buildReviewRequestMessage(
+  trackingCode: string,
+  greeting?: string | null
+): BotnoiOutgoingMessage {
   return {
     type: "quick_reply",
-    text: `งานซ่อมรหัส ${trackingCode} เสร็จเรียบร้อยแล้วครับ 🙏\nรบกวนให้คะแนนความพึงพอใจกับบริการครั้งนี้ด้วยครับ`,
+    text: matchShopParticle(
+      `งานซ่อมรหัส ${trackingCode} เสร็จเรียบร้อยแล้วครับ 🙏\nรบกวนให้คะแนนความพึงพอใจกับบริการครั้งนี้ด้วยครับ`,
+      greeting
+    ),
     quick_reply_choices: Array.from({ length: 5 }, (_, idx) => 5 - idx).map((star) => ({
       type: "postback" as const,
       label: `${"⭐".repeat(star)} ${star}`,
@@ -166,15 +184,22 @@ export function buildReviewRequestMessage(trackingCode: string): BotnoiOutgoingM
 
 export function buildCommentRequestMessage(
   trackingCode: string,
-  rating: number
+  rating: number,
+  greeting?: string | null
 ): BotnoiOutgoingMessage {
   return {
     type: "quick_reply",
-    text:
+    text: matchShopParticle(
       `ขอบคุณสำหรับคะแนน ${rating} ดาวครับ 🙏\n` +
-      "มีอะไรอยากบอกเพิ่มเติมเกี่ยวกับบริการครั้งนี้ไหมครับ พิมพ์คำติชมส่งมาได้เลย",
+        "มีอะไรอยากบอกเพิ่มเติมเกี่ยวกับบริการครั้งนี้ไหมครับ พิมพ์คำติชมส่งมาได้เลย",
+      greeting
+    ),
     quick_reply_choices: [
-      { type: "postback", label: "ไม่มีครับ", data: `${REVIEW_SKIP_COMMENT_PREFIX}:${trackingCode}` },
+      {
+        type: "postback",
+        label: matchShopParticle("ไม่มีครับ", greeting),
+        data: `${REVIEW_SKIP_COMMENT_PREFIX}:${trackingCode}`,
+      },
     ],
   };
 }

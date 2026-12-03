@@ -459,7 +459,7 @@ export function CreateProjectWizardPage() {
                   {requiredFields.slice(0, 6).map((f, i) => (
                     <div key={`${f}-${i}`} className="flex justify-start">
                       <div className="max-w-[80%] px-3 py-2 rounded-2xl rounded-bl-sm bg-slate-800 text-slate-100">
-                        รบกวนแจ้ง{f}ด้วยนะครับ
+                        รบกวนแจ้ง{f}ด้วยนะ{/ค่ะ|คะ/.test(greetingMessage) && !/ครับ/.test(greetingMessage) ? 'คะ' : 'ครับ'}
                       </div>
                     </div>
                   ))}

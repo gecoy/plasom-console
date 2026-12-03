@@ -11,6 +11,7 @@ import {
   extractBotnoiBotId,
   isBotnoiConfigured,
   listMyBots,
+  matchShopParticle,
   pushMessages,
   REVIEW_POSTBACK_PREFIX,
   REVIEW_SKIP_COMMENT_PREFIX,
@@ -213,6 +214,19 @@ export function parseBotnoiEvent(event: BotnoiEvent, now = new Date()): ParsedCh
     .filter((m) => m.text.length > 0);
 }
 
+/** ข้อความทักทายของร้าน ใช้เลือกคำลงท้ายครับ/ค่ะ ของข้อความระบบ (ดึงไม่ได้ให้ใช้ครับตามเดิม) */
+async function getShopGreeting(projectId: string): Promise<string> {
+  try {
+    const p = await prisma.project.findUnique({
+      where: { id: projectId },
+      select: { greetingMessage: true },
+    });
+    return p?.greetingMessage ?? "";
+  } catch {
+    return "";
+  }
+}
+
 async function saveReview(
   projectId: string,
   ticket: { id: string; customerName: string; trackingCode: string },
@@ -239,7 +253,8 @@ async function saveReview(
       source_type: "user",
       source_id: source.sourceId,
     };
-    const msg = [buildCommentRequestMessage(ticket.trackingCode, rating)];
+    const greeting = await getShopGreeting(projectId);
+    const msg = [buildCommentRequestMessage(ticket.trackingCode, rating, greeting)];
     if (source.tokenOverride) {
       await pushMessages(source.botId, dest, msg, source.tokenOverride);
     } else {
@@ -296,7 +311,10 @@ async function handleReviewComment(
 
   if (skipCode) {
     await prisma.review.update({ where: { id: pending.id }, data: { commentRequestedAt: null } });
-    await replyQuietly(source, "รับทราบครับ ขอบคุณที่ใช้บริการนะครับ 🙏");
+    await replyQuietly(
+      source,
+      matchShopParticle("รับทราบครับ ขอบคุณที่ใช้บริการนะครับ 🙏", await getShopGreeting(projectId))
+    );
     return "skipped";
   }
 
@@ -308,7 +326,13 @@ async function handleReviewComment(
     where: { id: pending.id },
     data: { comment, commentRequestedAt: null },
   });
-  await replyQuietly(source, "ขอบคุณสำหรับคำติชมครับ 🙏 ทางร้านจะนำไปปรับปรุงบริการให้ดียิ่งขึ้น");
+  await replyQuietly(
+    source,
+    matchShopParticle(
+      "ขอบคุณสำหรับคำติชมครับ 🙏 ทางร้านจะนำไปปรับปรุงบริการให้ดียิ่งขึ้น",
+      await getShopGreeting(projectId)
+    )
+  );
   return "saved";
 }
 
