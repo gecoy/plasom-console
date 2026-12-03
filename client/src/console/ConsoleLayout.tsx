@@ -883,7 +883,7 @@ export function ConsoleLayout() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 overflow-y-auto relative z-10">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-28 sm:pb-28 lg:pb-10 overflow-y-auto relative z-10">
           <div key={`${currentProject.id}-${activeTab}`} className="max-w-6xl mx-auto">
             {activeTab === 'tickets' && <TicketsTab project={currentProject} />}
             {activeTab === 'conversations' && <ConversationsTab project={currentProject} />}

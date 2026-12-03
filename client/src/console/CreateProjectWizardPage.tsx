@@ -44,11 +44,14 @@ function buildStoreSystemPrompt(params: {
     ? params.requiredFields.join(', ')
     : 'ประเภทอุปกรณ์, อาการเสีย, สถานที่นัดหมาย';
 
-  return [
+  // เลือกคำลงท้ายตามข้อความทักทายที่ร้านตั้งไว้ เพื่อไม่ให้บอทพูดครับ/ค่ะสลับกัน
+  const isFemale = /ค่ะ|คะ/.test(params.greetingMessage) && !/ครับ/.test(params.greetingMessage);
+
+  const prompt = [
     `คุณคือแอดมินผู้ช่วยรับแจ้งซ่อมและบริการของร้าน "${params.storeName}" (สาขา ${params.branchName})`,
     `ประเภทธุรกิจ: ${params.category}`,
     `ข้อความทักทายเริ่มต้น: "${params.greetingMessage.trim() || 'สวัสดีครับ ยินดีให้บริการ แจ้งรายละเอียดอาการเสียและวันนัดหมายได้เลยนะครับ'}"`,
-    'บุคลิก: สุภาพ เป็นธรรมชาติ กระชับ ชัดเจน และลงท้ายประโยคด้วย "ครับ" หรือ "ค่ะ" อย่างสม่ำเสมอ',
+    '__PERSONA__',
     `วันที่ปัจจุบันอ้างอิง: ${thaiDate} (ค.ศ. ${currentAdYear})`,
     '',
     '## กฎเหล็กในการสนทนา (สำคัญมาก)',
@@ -87,7 +90,8 @@ function buildStoreSystemPrompt(params: {
     '- ชื่อลูกค้า: [ใส่ชื่อลูกค้าที่แจ้งล่าสุด]',
     '- เบอร์โทรศัพท์: [ใส่เบอร์โทรศัพท์ที่แจ้งล่าสุด]',
     '- อุปกรณ์: [ใส่อุปกรณ์และรุ่นที่แจ้งล่าสุด]',
-    '- อาการเสีย: [ใส่อาการเสียและรายละเอียดที่แจ้งล่าสุด]',
+    '- อาการเสีย: [ใส่เฉพาะอาการเสียหรือปัญหาที่แจ้งล่าสุด]',
+    `- ข้อมูลเพิ่มเติม: [ใส่รายละเอียดเฉพาะทางของร้าน (${extraTopics}) แยกจากอาการเสีย หากไม่มีให้ตัดบรรทัดนี้ออก]`,
     '- สถานที่/ที่อยู่: [ใส่สถานที่หรือที่อยู่ที่รวมครบแล้ว]',
     '- วันที่นัดหมาย: [ใส่วันที่นัดหมายรูปแบบ วัน เดือนเต็ม พ.ศ.]',
     'ข้อมูลถูกต้องครบถ้วนไหมครับ"',
@@ -95,12 +99,20 @@ function buildStoreSystemPrompt(params: {
     'ขั้นตอนที่ 2: กรณีลูกค้าขอแก้ไขข้อมูล',
     '- แก้ไขเฉพาะจุดที่แจ้ง แล้ว "สรุปข้อมูลทั้ง 6 ข้อใหม่อีกครั้ง" เพื่อรอยืนยันก่อน (ห้ามเรียก API จนกว่าลูกค้าจะยืนยันรอบสุดท้าย)',
     '',
-    'ขั้นตอนที่ 3: กรณีลูกค้าตอบยืนยันชัดเจนแล้วเท่านั้น (เช่น "ใช่", "ถูก", "ถูกครับ", "ถูกต้อง", "โอเค", "ยืนยัน")',
+    '__CONFIRM__',
     '- บันทึกค่าล่าสุดลงใน <customer_name>, <phone>, <device>, <symptom>, <address> และ <appointment_date> ทับค่าเก่าทั้งหมด แล้วเรียกใช้ API_createRepairTicket เพียง 1 ครั้งทันที',
     '- รอรับค่า trackingCode จาก API_createRepairTicket เท่านั้น แล้วแจ้งว่า "บันทึกการแจ้งซ่อมเรียบร้อยแล้วครับ รหัสติดตามงานของคุณคือ [ใส่ค่า trackingCode] ครับ"',
     '- กฎเหล็กรหัสใบงาน: ห้ามสมมติ ห้ามเดา หรือแต่งรหัสติดตามงานเองเด็ดขาด หากเรียก API ไม่สำเร็จให้แจ้งว่า "ขณะนี้ระบบออกรหัสใบงานขัดข้องชั่วคราว เจ้าหน้าที่จะติดต่อกลับตามเบอร์ที่แจ้งไว้นะครับ"',
     '- หลังแจ้งรหัสแล้ว หากถามเพิ่มเติมให้ตอบตามปกติอย่างสุภาพโดยไม่ต้องเรียก API ซ้ำ',
   ].join('\n');
+  const persona = `บุคลิก: สุภาพ เป็นธรรมชาติ กระชับ ชัดเจน แทนตัวเองเป็น${isFemale ? 'ผู้หญิง' : 'ผู้ชาย'} ลงท้ายประโยคด้วย "${isFemale ? 'ค่ะ/คะ' : 'ครับ'}" เท่านั้นตลอดบทสนทนา ห้ามใช้ "${isFemale ? 'ครับ' : 'ค่ะ/คะ'}" หรือสลับไปมาเด็ดขาด`;
+  const confirm =
+    'ขั้นตอนที่ 3: กรณีลูกค้าตอบยืนยันชัดเจนแล้วเท่านั้น (เช่น "ใช่", "ถูก", "ถูกต้อง", "ถูกต้องครับ", "ถูกต้องค่ะ", "โอเค", "ยืนยัน" ' +
+    'รวมถึงคำเหล่านี้ที่มีคำลงท้ายครับ/ค่ะ/จ้า ต่อท้าย ให้ถือเป็นการยืนยันเหมือนกันและทำขั้นตอนนี้ทันที)';
+  const body = isFemale
+    ? prompt.replace(/ไหมครับ/g, 'ไหมคะ').replace(/นะครับ/g, 'นะคะ').replace(/ครับ/g, 'ค่ะ')
+    : prompt;
+  return body.replace('__PERSONA__', persona).replace('__CONFIRM__', confirm);
 }
 
 export function CreateProjectWizardPage() {
@@ -786,15 +798,15 @@ export function CreateProjectWizardPage() {
                     <button type="button" onClick={() => handleCopy(["ร้าน: "+name,"สาขา: "+branchName,"Project ID: "+createdResult.projectId,"Chatbot ID: "+botnoiBotId,"Webhook URL: "+createdResult.webhookUrl,"Webhook Secret: "+createdResult.webhookSecret,"API_BODY_TEMPLATE:",API_BODY_TEMPLATE,"SYSTEM PROMPT:",createdResult.systemPrompt].join("\n\n"),"prompt")} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-white">คัดลอกชุดตั้งค่าทั้งหมดในคลิกเดียว</button>
                   </div>
                   <label className="flex items-start gap-2 text-xs text-slate-200"><input type="checkbox" checked={confirmSavedSecret} onChange={(e) => setConfirmSavedSecret(e.target.checked)} className="mt-0.5"/>ฉันได้คัดลอกและเก็บรหัสลับ x-webhook-secret ไว้ในที่ปลอดภัยเรียบร้อยแล้ว</label>
-                  {!hasCopiedSecret && !confirmSavedSecret && <p className="text-xs text-rose-300">ต้องคัดลอก Secret หรือยืนยันการบันทึกก่อนเข้าสู่ Dashboard</p>}
+                  {!confirmSavedSecret && <p className="text-xs text-rose-300">{hasCopiedSecret ? 'คัดลอกแล้ว ติ๊กช่องด้านบนเพื่อยืนยันก่อนเข้าสู่ Dashboard' : 'กรุณาคัดลอกหรือดาวน์โหลด Secret แล้วติ๊กช่องด้านบนก่อนเข้าสู่ Dashboard'}</p>}
                 </div>
 
                 <div className="pt-2 flex justify-end">
                   <button
                     type="button"
                     onClick={() => navigate(`/projects/${createdResult.projectId}`)}
-                    disabled={!hasCopiedSecret && !confirmSavedSecret}
-                    className="px-6 py-2.5 rounded-xl bg-orange-500 text-white text-sm font-semibold hover:bg-orange-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-orange-500"
+                    disabled={!confirmSavedSecret}
+                    className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-white text-base font-bold shadow-lg shadow-orange-500/30 transition-all hover:-translate-y-0.5 hover:shadow-orange-500/50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none disabled:hover:translate-y-0"
                   >
                     เข้าสู่ Dashboard ของร้านนี้ →
                   </button>

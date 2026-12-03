@@ -536,14 +536,15 @@ export function ProjectsListPage() {
                     <Plus className="w-4 h-4" />
                     <span>สร้างโปรเจกต์แรกของคุณ</span>
                   </ShimmerLink>
-                  <button
+                  <ShimmerButton
                     type="button"
+                    variant="dark"
                     onClick={() => setIsGuideOpen(true)}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-5 py-3.5 text-xs font-semibold text-slate-200 transition-colors hover:border-orange-400/50 hover:text-orange-200 sm:text-sm"
+                    className="px-5 py-3.5 text-xs sm:text-sm"
                   >
-                    <BookOpen className="h-4 w-4 text-orange-300" />
-                    คู่มือเตรียมบอทก่อนเริ่มใช้งาน
-                  </button>
+                    <BookOpen className="w-4 h-4 text-orange-400" />
+                    <span>คู่มือเตรียมบอทก่อนเริ่มใช้งาน</span>
+                  </ShimmerButton>
                   <ShimmerButton
                     type="button"
                     variant="dark"

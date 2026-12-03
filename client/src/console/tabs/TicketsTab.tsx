@@ -1124,15 +1124,23 @@ export function TicketsTab({ project }: Props) {
     }
   };
 
-  const handleCopyStatusLink = async (ticket: ExtendedTicket) => {
+  // ปุ่ม "คัดลอกลิงก์" ได้เฉพาะ URL / ปุ่ม "คัดลอกข้อความส่งลูกค้า" ได้ข้อความพร้อมลิงก์
+  const handleCopyStatusLink = async (ticket: ExtendedTicket, mode: 'link' | 'message' = 'link') => {
+    const url = `${window.location.origin}/track/${encodeURIComponent(ticket.trackingCode)}`;
     const statusLabel = STATUS_CONFIG[ticket.status]?.label || ticket.status;
     const text =
-      `อัปเดตสถานะงานซ่อมร้าน ${project.name} รหัส ${ticket.trackingCode} ` +
-      `ปัจจุบันอยู่ในสถานะ ${statusLabel} ` +
-      `ตรวจสอบความคืบหน้าได้ที่: ${window.location.origin}/track/${encodeURIComponent(ticket.trackingCode)}`;
+      mode === 'link'
+        ? url
+        : `อัปเดตสถานะงานซ่อมร้าน ${project.name} รหัส ${ticket.trackingCode} ` +
+          `ปัจจุบันอยู่ในสถานะ ${statusLabel} ` +
+          `ตรวจสอบความคืบหน้าได้ที่: ${url}`;
     const ok = await copyTextToClipboard(text);
     showToast(
-      ok ? `คัดลอกลิงก์เช็กสถานะ ${ticket.trackingCode} แล้ว ส่งให้ลูกค้าได้เลย` : 'คัดลอกไม่สำเร็จ กรุณาลองใหม่',
+      ok
+        ? mode === 'link'
+          ? `คัดลอกลิงก์เช็กสถานะ ${ticket.trackingCode} แล้ว`
+          : `คัดลอกข้อความแจ้งสถานะ ${ticket.trackingCode} แล้ว ส่งให้ลูกค้าได้เลย`
+        : 'คัดลอกไม่สำเร็จ กรุณาลองใหม่',
       ok ? 'success' : 'error'
     );
   };
@@ -4530,8 +4538,18 @@ export function TicketsTab({ project }: Props) {
                   title="คัดลอกลิงก์เช็กสถานะส่งให้ลูกค้า"
                 >
                   <Link2 className="w-3.5 h-3.5 text-sky-400" />
-                  <span className="hidden sm:inline">คัดลอกลิงก์เช็กสถานะส่งให้ลูกค้า</span>
+                  <span className="hidden sm:inline">คัดลอกลิงก์เช็กสถานะ</span>
                   <span className="sm:hidden">ลิงก์สถานะ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopyStatusLink(selectedTicket, 'message')}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="คัดลอกข้อความแจ้งสถานะพร้อมลิงก์ ส่งให้ลูกค้า"
+                >
+                  <ClipboardCopy className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="hidden sm:inline">คัดลอกข้อความส่งลูกค้า</span>
+                  <span className="sm:hidden">ข้อความ</span>
                 </button>
                 <button
                   type="button"
