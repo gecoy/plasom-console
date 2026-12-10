@@ -29,7 +29,7 @@ export interface ConsoleTicket {
   projectId: string;
   customerName: string;
   customerPhone: string;
-  channel: 'LINE OA' | 'Voicebot' | 'Walk-in';
+  channel: 'LINE OA' | 'Facebook' | 'Voicebot' | 'Walk-in';
   subject: string;
   symptom: string;
   preferredDate: string;
@@ -42,7 +42,7 @@ export interface ChatThread {
   id: string;
   projectId: string;
   customerName: string;
-  channel: 'LINE OA' | 'Voicebot' | 'Walk-in';
+  channel: 'LINE OA' | 'Facebook' | 'Voicebot' | 'Walk-in';
   lastMessage: string;
   updatedAt: string;
   openedTicketCode?: string;

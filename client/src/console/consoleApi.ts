@@ -1,4 +1,5 @@
 import api from '../lib/api';
+import { resolveTicketChannel } from './tabs/tabUtils';
 import type {
   BotFeatures,
   ChatThread,
@@ -296,7 +297,7 @@ function mapTicketToThread(projectId: string, t: any, msgs: any[]): ConsoleChatT
   const extra = (
     t.extraFields && typeof t.extraFields === 'object' ? t.extraFields : {}
   ) as Record<string, any>;
-  const channel = (extra._channel || extra.channel || 'LINE OA') as ChatThread['channel'];
+  const channel = resolveTicketChannel(extra, t.botnoiChannel) as ChatThread['channel'];
 
   const mappedMessages: ConsoleChatMessage[] =
     msgs.length > 0
@@ -512,4 +513,43 @@ export async function createSimulatedReviewApi(
   const prev = readCachedReviews(projectId);
   writeCache(`plasom_reviews_cache_${projectId}`, [mapped, ...prev]);
   return mapped;
+}
+
+// ===========================
+// ตารางเวลาช่าง (ตัวทดลอง): ตารางทำงานเป็นข้อมูลจำลองจาก server งานที่ช่างรับไว้มาจากใบงานจริง
+// ===========================
+export type ScheduleSlotKey = 'morning' | 'afternoon' | 'evening';
+
+export interface TechnicianAvailabilityResult {
+  date: string;
+  specialty: string | null;
+  slot: ScheduleSlotKey | null;
+  matchedTechnicians: number;
+  available: { technicianId: string; name: string; specialty: string | null; freeSlots: ScheduleSlotKey[] }[];
+  nextAvailable: { date: string; slot: ScheduleSlotKey; technicians: { technicianId: string; name: string }[] } | null;
+  reply: string;
+  isMockSchedule: boolean;
+  schedules: {
+    technicianId: string;
+    name: string;
+    status: string;
+    templateId: string;
+    templateLabel: string;
+    workDays: number[];
+    slots: ScheduleSlotKey[];
+  }[];
+}
+
+export async function fetchTechnicianAvailabilityApi(
+  projectId: string,
+  params: { date: string; specialty?: string; slot?: ScheduleSlotKey | '' }
+): Promise<TechnicianAvailabilityResult> {
+  const res = await api.get(`/projects/${projectId}/technicians/availability`, {
+    params: {
+      date: params.date,
+      ...(params.specialty ? { specialty: params.specialty } : {}),
+      ...(params.slot ? { slot: params.slot } : {}),
+    },
+  });
+  return res.data?.data as TechnicianAvailabilityResult;
 }

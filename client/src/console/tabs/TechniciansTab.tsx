@@ -44,6 +44,7 @@ import {
 import { BotnoiBotPicker } from '../BotnoiBotPicker';
 import api from '../../lib/api';
 import { getDirectApiOrigin } from './tabUtils';
+import { TechnicianSchedulePanel } from './TechnicianSchedulePanel';
 
 // API ใบงานแบ่งหน้า (ค่าเริ่มต้น 25 ใบ สูงสุด 100 ใบ/หน้า) ต้องดึงต่อกันจนครบ ไม่งั้นนับงานช่างไม่ครบ
 async function fetchAllProjectTickets(projectId: string): Promise<any[]> {
@@ -912,6 +913,13 @@ export function TechniciansTab({ project, onProjectUpdated }: Props) {
           })}
         </div>
       )}
+
+      {/* เช็กคิวว่างของช่าง (ตัวทดลอง: ตารางเวลาจำลอง + งานจริงจากใบงาน) */}
+      <TechnicianSchedulePanel
+        projectId={project.id}
+        isDemo={isDemo}
+        specialties={allProjectTechs.map((t) => t.specialty)}
+      />
 
       {/* Bot Connection Settings Box (Navy Theme) */}
       <div className="bg-[#111827] p-6 rounded-2xl border border-slate-800 shadow-sm space-y-4">

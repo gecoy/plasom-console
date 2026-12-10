@@ -74,6 +74,8 @@ import {
   readCachedTechnicians,
 } from '../consoleApi';
 import api from '../../lib/api';
+import { resolveTicketChannel } from './tabUtils';
+import { IssueInsightsPanel } from './IssueInsightsPanel';
 
 interface Props {
   project: ProjectItem;
@@ -375,6 +377,8 @@ function ChannelPill({ channel }: { channel: string }) {
   const tone =
     channel === 'LINE OA'
       ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+      : channel === 'Facebook'
+      ? 'bg-indigo-500/10 text-indigo-300 border-indigo-500/25'
       : channel === 'Walk-in'
       ? 'bg-blue-500/10 text-blue-400 border-blue-500/25'
       : 'bg-orange-500/10 text-orange-400 border-orange-500/25';
@@ -876,7 +880,7 @@ function mapRawTicketToExtended(t: any, projectId: string): ExtendedTicket {
     projectId,
     customerName: t.customerName,
     customerPhone: t.customerPhone,
-    channel: extra._channel || extra.channel || 'LINE OA',
+    channel: resolveTicketChannel(extra, t.botnoiChannel),
     subject: t.brand || 'งานแจ้งซ่อม',
     symptom: t.symptom,
     preferredDate: t.preferredDate ? String(t.preferredDate).slice(0, 10) : '',
@@ -2308,6 +2312,7 @@ export function TicketsTab({ project }: Props) {
           >
             <option value="ALL">ช่องทาง: ทั้งหมด</option>
             <option value="LINE OA">LINE OA</option>
+            <option value="Facebook">Facebook</option>
             <option value="Voicebot">Voicebot</option>
             <option value="Walk-in">หน้าร้าน / โทรศัพท์</option>
           </select>
@@ -3495,6 +3500,19 @@ export function TicketsTab({ project }: Props) {
             },
           },
           {
+            key: 'Facebook',
+            label: 'Facebook',
+            count: dashTickets.filter((t) => t.channel === 'Facebook').length,
+            stroke: '#818cf8',
+            dotClass: 'bg-indigo-400',
+            textClass: 'text-indigo-300',
+            active: channelFilter === 'Facebook',
+            onClick: () => {
+              setChannelFilter((prev) => (prev === 'Facebook' ? 'ALL' : 'Facebook'));
+              setCurrentPage(1);
+            },
+          },
+          {
             key: 'Walk-in',
             label: 'หน้าร้าน / โทรศัพท์',
             count: dashTickets.filter((t) => t.channel === 'Walk-in').length,
@@ -3520,7 +3538,7 @@ export function TicketsTab({ project }: Props) {
               setCurrentPage(1);
             },
           },
-        ];
+        ].filter((seg) => seg.key !== 'Facebook' || seg.count > 0 || seg.active);
 
         const statusSegments = [
           {
@@ -3706,6 +3724,9 @@ export function TicketsTab({ project }: Props) {
                 </button>
               </div>
             </div>
+
+            {/* ก้อน 5: ปัญหาแยกตามหมวด แนวโน้ม และรายงานรายสัปดาห์/เดือน/ปี */}
+            <IssueInsightsPanel tickets={projectTickets} shopName={project.name} onNotify={showToast} />
 
             {/* 5 Executive KPI Cards */}
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">

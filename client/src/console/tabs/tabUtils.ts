@@ -84,3 +84,33 @@ export function getDirectApiOrigin(): string {
   }
   return 'https://plasom-console-api.vercel.app';
 }
+
+/** แยกความถนัดของช่างทุกคนเป็นตัวเลือก เช่น "ล้างแอร์, ซ่อมแอร์" → 2 ตัวเลือก */
+export function collectSpecialtyOptions(specialties: (string | null | undefined)[]): string[] {
+  const seen = new Set<string>();
+  for (const raw of specialties) {
+    for (const part of String(raw ?? '').split(/[,/|、]+/)) {
+      const value = part.trim();
+      if (value.length >= 2 && value !== 'ช่างประจำร้าน') seen.add(value);
+    }
+  }
+  return [...seen].sort((a, b) => a.localeCompare(b, 'th'));
+}
+
+export type TicketChannelLabel = 'LINE OA' | 'Facebook' | 'Voicebot' | 'Walk-in';
+
+/**
+ * ช่องทางของใบงาน: ใช้ค่าที่ระบบหน้าเว็บบันทึกไว้ (extraFields._channel) ก่อน
+ * ถ้าไม่มี ดูจากช่องทางที่ Botnoi ส่งมา (botnoiChannel) เช่น facebook → Facebook
+ */
+export function resolveTicketChannel(extra: unknown, botnoiChannel?: unknown): TicketChannelLabel {
+  const fields = extra && typeof extra === 'object' && !Array.isArray(extra) ? (extra as Record<string, unknown>) : {};
+  for (const key of ['_channel', 'channel']) {
+    const value = fields[key];
+    // ค่าที่บันทึกไว้แล้วใช้ตามเดิม (ข้อมูลเก่าอาจไม่ใช่ 4 ค่านี้ แต่หน้าเว็บแสดงข้อความตามที่เก็บไว้ได้)
+    if (typeof value === 'string' && value.trim()) return value.trim() as TicketChannelLabel;
+  }
+  const source = typeof botnoiChannel === 'string' ? botnoiChannel.trim().toLowerCase() : '';
+  if (source === 'facebook' || source === 'messenger' || source === 'fb') return 'Facebook';
+  return 'LINE OA';
+}

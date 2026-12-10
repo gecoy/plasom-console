@@ -19,6 +19,7 @@ import {
   updateProjectTicket,
   createProjectTicket,
 } from "../controllers/project.controller";
+import { getProjectTechnicianAvailability } from "../controllers/schedule.controller";
 import { authRequired } from "../middleware/auth";
 
 const router = Router();
@@ -37,6 +38,7 @@ router.post("/:projectId/tickets", createProjectTicket);
 router.get("/:projectId/conversations", getProjectConversations);
 router.get("/:projectId/tickets/:ticketId/messages", getProjectTicketMessages);
 router.patch("/:projectId/tickets/:ticketId", updateProjectTicket);
+router.get("/:projectId/technicians/availability", getProjectTechnicianAvailability);
 router.get("/:projectId/technicians", getProjectTechnicians);
 router.post("/:projectId/technicians", createProjectTechnician);
 router.patch("/:projectId/technicians/:technicianId", updateProjectTechnician);
