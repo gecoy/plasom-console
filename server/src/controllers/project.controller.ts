@@ -4,9 +4,11 @@ import { Prisma, TechnicianStatus, TicketStatus } from "@prisma/client";
 import { requestReviewForTicket } from "../lib/botnoiChat";
 import { prisma } from "../lib/prisma";
 import { AuthRequest } from "../middleware/auth";
+import { generateRepairQuestions } from "../services/aiQuestion.service";
 import {
   createProjectSchema,
   createTechnicianSchema,
+  generateProjectQuestionsSchema,
   projectListQuerySchema,
   updateProjectSchema,
   updateProjectTicketSchema,
@@ -946,6 +948,27 @@ export async function createProjectReview(req: any, res: any, next: any): Promis
     res.status(201).json({
       success: true,
       data: { ...created, ticketCode: unreviewedTicket?.trackingCode ?? null },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function generateProjectQuestions(
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const ownerId = getOwnerId(req, res);
+    if (!ownerId) return;
+
+    const input = generateProjectQuestionsSchema.parse(req.body);
+    const result = await generateRepairQuestions(input);
+
+    res.json({
+      success: true,
+      data: result,
     });
   } catch (err) {
     next(err);
