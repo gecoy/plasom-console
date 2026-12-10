@@ -79,7 +79,6 @@ import {
 import { BusinessInsightDashboard } from '../analytics/BusinessInsightDashboard';
 import { ExportAnalyticsModal } from '../analytics/ExportAnalyticsModal';
 import { resolveTicketChannel } from './tabUtils';
-import { IssueInsightsPanel } from './IssueInsightsPanel';
 
 interface Props {
   project: ProjectItem;
@@ -3330,29 +3329,25 @@ export function TicketsTab({
 
       {/* VIEW 3: DASHBOARD & BUSINESS INSIGHTS (Issue Categories, Trends & Actionable Analytics) */}
       {activeView === 'dashboard' && (
-        <div className="space-y-6">
-          <BusinessInsightDashboard
-            project={project}
-            ticketsProp={projectTickets}
-            techsProp={projectTechs}
-            onOpenTicketsTable={(cat) => {
-              if (cat) {
-                setCategoryFilter(cat);
-                setCurrentPage(1);
-              }
-              setActiveView('table');
-            }}
-            onSelectTicketId={(id) => {
-              const target = projectTickets.find((t) => t.id === id);
-              if (target) {
-                setSelectedTicket(target);
-                setDetailTab('info');
-              }
-            }}
-          />
-          {/* ปัญหาแยกตามหมวด แนวโน้ม และรายงานรายสัปดาห์/เดือน/ปี (กล่องเดิมของก้อน 4-5) */}
-          <IssueInsightsPanel tickets={projectTickets} shopName={project.name} onNotify={showToast} />
-        </div>
+        <BusinessInsightDashboard
+          project={project}
+          ticketsProp={projectTickets}
+          techsProp={projectTechs}
+          onOpenTicketsTable={(cat) => {
+            if (cat) {
+              setCategoryFilter(cat);
+              setCurrentPage(1);
+            }
+            setActiveView('table');
+          }}
+          onSelectTicketId={(id) => {
+            const target = projectTickets.find((t) => t.id === id);
+            if (target) {
+              setSelectedTicket(target);
+              setDetailTab('info');
+            }
+          }}
+        />
       )}
 
       {/* 🌟 MODAL: มอบหมายช่าง & กำหนดวันนัดหมาย (เพื่อให้งานขึ้นบนปฏิทินทันทีตามที่ผู้ใช้สั่ง) */}

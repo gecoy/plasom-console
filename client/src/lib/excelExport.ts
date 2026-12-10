@@ -48,9 +48,9 @@ function columnNumberToName(colNumber: number): string {
   return name
 }
 
-export type CellValue = string | number
+type CellValue = string | number
 
-export interface CellSpec {
+interface CellSpec {
   value: CellValue
   style?: number
 }
@@ -394,146 +394,47 @@ export function buildDashboardExcelBytes(params: DashboardExcelExportParams): Ui
     `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
     `</Relationships>`
 
+  const stylesXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    `<fonts count="3">` +
+    `<font><sz val="11"/><name val="Prompt"/></font>` +
+    `<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Prompt"/></font>` +
+    `<font><b/><sz val="13"/><color rgb="FF09090B"/><name val="Prompt"/></font>` +
+    `</fonts>` +
+    `<fills count="3">` +
+    `<fill><patternFill patternType="none"/></fill>` +
+    `<fill><patternFill patternType="gray125"/></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FF09090B"/></patternFill></fill>` +
+    `</fills>` +
+    `<borders count="2">` +
+    `<border><left/><right/><top/><bottom/><diagonal/></border>` +
+    `<border>` +
+    `<left style="thin"><color rgb="FFE4E4E7"/></left>` +
+    `<right style="thin"><color rgb="FFE4E4E7"/></right>` +
+    `<top style="thin"><color rgb="FFE4E4E7"/></top>` +
+    `<bottom style="thin"><color rgb="FFE4E4E7"/></bottom>` +
+    `<diagonal/>` +
+    `</border>` +
+    `</borders>` +
+    `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+    `<cellXfs count="4">` +
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+    `<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
+    `<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
+    `</cellXfs>` +
+    `</styleSheet>`
+
   return buildZipArchive([
     { path: '[Content_Types].xml', content: contentTypesXml },
     { path: '_rels/.rels', content: rootRelsXml },
     { path: 'xl/workbook.xml', content: workbookXml },
     { path: 'xl/_rels/workbook.xml.rels', content: workbookRelsXml },
-    { path: 'xl/styles.xml', content: WORKBOOK_STYLES_XML },
+    { path: 'xl/styles.xml', content: stylesXml },
     { path: 'xl/worksheets/sheet1.xml', content: sheet1Xml },
     { path: 'xl/worksheets/sheet2.xml', content: sheet2Xml },
   ])
-}
-
-// Styles: 0 = ปกติ, 1 = หัวตารางพื้นเข้ม, 2 = หัวข้อส่วน, 3 = ช่องข้อมูลมีเส้นขอบ
-const WORKBOOK_STYLES_XML =
-  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-  `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-  `<fonts count="3">` +
-  `<font><sz val="11"/><name val="Prompt"/></font>` +
-  `<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Prompt"/></font>` +
-  `<font><b/><sz val="13"/><color rgb="FF09090B"/><name val="Prompt"/></font>` +
-  `</fonts>` +
-  `<fills count="3">` +
-  `<fill><patternFill patternType="none"/></fill>` +
-  `<fill><patternFill patternType="gray125"/></fill>` +
-  `<fill><patternFill patternType="solid"><fgColor rgb="FF09090B"/></patternFill></fill>` +
-  `</fills>` +
-  `<borders count="2">` +
-  `<border><left/><right/><top/><bottom/><diagonal/></border>` +
-  `<border>` +
-  `<left style="thin"><color rgb="FFE4E4E7"/></left>` +
-  `<right style="thin"><color rgb="FFE4E4E7"/></right>` +
-  `<top style="thin"><color rgb="FFE4E4E7"/></top>` +
-  `<bottom style="thin"><color rgb="FFE4E4E7"/></bottom>` +
-  `<diagonal/>` +
-  `</border>` +
-  `</borders>` +
-  `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-  `<cellXfs count="4">` +
-  `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
-  `<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
-  `<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
-  `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
-  `</cellXfs>` +
-  `</styleSheet>`
-
-export interface WorkbookSheet {
-  name: string
-  rows: (CellValue | CellSpec)[][]
-  colWidths?: number[]
-}
-
-/** ชื่อชีตใน Excel ห้ามมี : \ / ? * [ ] และยาวได้ไม่เกิน 31 ตัวอักษร */
-function safeSheetName(name: string, index: number): string {
-  const cleaned = name.replace(/[:\\/?*[\]]/g, ' ').trim().slice(0, 31)
-  return cleaned || `Sheet${index + 1}`
-}
-
-/**
- * สร้างไฟล์ .xlsx หลายชีตจากตาราง (ใช้สไตล์ชุดเดียวกับรายงาน Dashboard)
- */
-export function buildWorkbookBytes(sheets: WorkbookSheet[]): Uint8Array {
-  if (sheets.length === 0) throw new Error('ต้องมีอย่างน้อย 1 ชีต')
-  const usedNames = new Set<string>()
-  const names = sheets.map((sheet, idx) => {
-    let name = safeSheetName(sheet.name, idx)
-    let n = 2
-    while (usedNames.has(name)) name = `${safeSheetName(sheet.name, idx).slice(0, 28)} (${n++})`
-    usedNames.add(name)
-    return name
-  })
-
-  const contentTypesXml =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
-    `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
-    `<Default Extension="xml" ContentType="application/xml"/>` +
-    `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-    `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
-    sheets
-      .map(
-        (_s, idx) =>
-          `<Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
-      )
-      .join('') +
-    `</Types>`
-
-  const rootRelsXml =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
-    `</Relationships>`
-
-  const workbookXml =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ` +
-    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-    `<sheets>` +
-    names
-      .map((name, idx) => `<sheet name="${escapeXml(name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`)
-      .join('') +
-    `</sheets>` +
-    `</workbook>`
-
-  const workbookRelsXml =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-    sheets
-      .map(
-        (_s, idx) =>
-          `<Relationship Id="rId${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml"/>`
-      )
-      .join('') +
-    `<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
-    `</Relationships>`
-
-  return buildZipArchive([
-    { path: '[Content_Types].xml', content: contentTypesXml },
-    { path: '_rels/.rels', content: rootRelsXml },
-    { path: 'xl/workbook.xml', content: workbookXml },
-    { path: 'xl/_rels/workbook.xml.rels', content: workbookRelsXml },
-    { path: 'xl/styles.xml', content: WORKBOOK_STYLES_XML },
-    ...sheets.map((sheet, idx) => ({
-      path: `xl/worksheets/sheet${idx + 1}.xml`,
-      content: buildWorksheetXml(sheet.rows, sheet.colWidths ?? []),
-    })),
-  ])
-}
-
-/** สั่งดาวน์โหลดไฟล์ .xlsx จาก bytes */
-export function downloadXlsx(bytes: Uint8Array, filename: string): void {
-  const blob = new Blob([bytes as unknown as BlobPart], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 /**
