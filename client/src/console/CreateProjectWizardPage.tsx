@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Check, Copy, Loader2, ShieldCheck } from 'lucide-react';
+import { Check, Copy, Loader2, Pencil, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { type BotFeatures, saveNewProject } from './mockConsoleData';
 import { useAuth } from '../context/AuthContext';
-import { createProjectApi } from './consoleApi';
+import { createProjectApi, generateProjectQuestionsApi } from './consoleApi';
 import { BotnoiBotPicker } from './BotnoiBotPicker';
 import { getDirectApiOrigin } from './tabs/tabUtils';
 import { BOTNOI_PROMPT_LIMIT, buildStoreSystemPrompt, isFemaleGreeting } from './botPrompt';
+
+const MAX_FIELD_LENGTH = 80;
 
 const CATEGORY_PRESETS: Record<string, string[]> = {
   'งานแอร์และเครื่องทำความเย็น': ['ยี่ห้อแอร์', 'ขนาด BTU', 'อาการเสีย', 'ที่อยู่หน้างาน', 'วันนัดหมาย'],
@@ -71,23 +73,126 @@ export function CreateProjectWizardPage() {
   const [confirmSavedSecret, setConfirmSavedSecret] = useState(false);
   const [showBotIdHelp, setShowBotIdHelp] = useState(false);
   const [fieldWarning, setFieldWarning] = useState('');
+  const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
+  const [aiNotice, setAiNotice] = useState<{ tone: 'ai' | 'fallback' | 'error'; text: string } | null>(null);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editingValue, setEditingValue] = useState('');
 
   const handleCategoryChange = (newCategory: string) => {
     setCategory(newCategory);
+    setAiNotice(null);
     if (CATEGORY_PRESETS[newCategory]) {
       setRequiredFields(CATEGORY_PRESETS[newCategory]);
+      setEditingIndex(null);
+      setEditingValue('');
+    }
+  };
+
+  const handleGenerateQuestions = async () => {
+    const trimmedCategory = category.trim();
+    if (trimmedCategory.length < 2) {
+      setAiNotice({
+        tone: 'error',
+        text: 'กรุณาระบุหมวดหมู่ธุรกิจอย่างน้อย 2 ตัวอักษรเพื่อให้ AI แนะนำคำถาม',
+      });
+      return;
+    }
+
+    setIsGeneratingQuestions(true);
+    setAiNotice(null);
+    setFieldWarning('');
+    setEditingIndex(null);
+    setEditingValue('');
+
+    try {
+      const result = await generateProjectQuestionsApi({
+        category: trimmedCategory,
+        storeName: name.trim() || undefined,
+        count: 5,
+      });
+
+      if (Array.isArray(result.questions) && result.questions.length > 0) {
+        setRequiredFields(result.questions);
+      }
+
+      if (result.source === 'ai') {
+        setAiNotice({
+          tone: 'ai',
+          text: 'AI สร้างชุดคำถามแนะนำให้แล้ว คุณสามารถคลิกแก้ไข เพิ่ม หรือลบได้ตามต้องการ',
+        });
+      } else {
+        setAiNotice({
+          tone: 'fallback',
+          text: 'แสดงชุดคำถามแนะนำตั้งต้น (AI ไม่พร้อมใช้งานชั่วคราว) คุณสามารถแก้ไข เพิ่ม หรือลบได้ตามต้องการ',
+        });
+      }
+    } catch (err: unknown) {
+      const serverMsg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+      setAiNotice({
+        tone: 'error',
+        text: serverMsg || 'ไม่สามารถเรียก AI สร้างคำถามได้ในขณะนี้ กรุณาลองใหม่หรือแก้ไขคำถามเองด้านล่าง',
+      });
+    } finally {
+      setIsGeneratingQuestions(false);
     }
   };
 
   const addRequiredField = () => {
     const field = newField.trim();
     if (!field) return;
-    if (field.length > 40) { setFieldWarning('หัวข้อยาวเกิน 40 ตัวอักษร'); return; }
+    if (field.length > MAX_FIELD_LENGTH) { setFieldWarning(`หัวข้อยาวเกิน ${MAX_FIELD_LENGTH} ตัวอักษร`); return; }
     if (requiredFields.some((item) => item.toLowerCase() === field.toLowerCase())) { setFieldWarning('หัวข้อนี้มีอยู่แล้ว'); return; }
     if (requiredFields.length >= 12) { setFieldWarning('เพิ่มหัวข้อได้สูงสุด 12 รายการ'); return; }
     setFieldWarning('');
     setRequiredFields((prev) => [...prev, field]);
     setNewField('');
+  };
+
+  const startEditField = (index: number) => {
+    setEditingIndex(index);
+    setEditingValue(requiredFields[index] ?? '');
+    setFieldWarning('');
+  };
+
+  const cancelEditField = () => {
+    setEditingIndex(null);
+    setEditingValue('');
+    setFieldWarning('');
+  };
+
+  const saveEditField = () => {
+    if (editingIndex === null) return;
+    const trimmed = editingValue.trim();
+    if (!trimmed) {
+      setFieldWarning('กรุณากรอกข้อความคำถามก่อนบันทึก');
+      return;
+    }
+    if (trimmed.length > MAX_FIELD_LENGTH) {
+      setFieldWarning(`หัวข้อยาวเกิน ${MAX_FIELD_LENGTH} ตัวอักษร`);
+      return;
+    }
+    if (
+      requiredFields.some(
+        (item, idx) => idx !== editingIndex && item.toLowerCase() === trimmed.toLowerCase()
+      )
+    ) {
+      setFieldWarning('หัวข้อนี้มีอยู่แล้ว');
+      return;
+    }
+    setRequiredFields((prev) => prev.map((item, idx) => (idx === editingIndex ? trimmed : item)));
+    setEditingIndex(null);
+    setEditingValue('');
+    setFieldWarning('');
+  };
+
+  const removeRequiredField = (index: number) => {
+    setRequiredFields((prev) => prev.filter((_, i) => i !== index));
+    if (editingIndex === index) {
+      setEditingIndex(null);
+      setEditingValue('');
+    } else if (editingIndex !== null && index < editingIndex) {
+      setEditingIndex(editingIndex - 1);
+    }
   };
 
   const handleProceedToBotSettings = () => {
@@ -292,27 +397,113 @@ export function CreateProjectWizardPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-300 mb-1.5">
-                หัวข้อข้อมูลเฉพาะทางที่ต้องการให้ AI ถามลูกค้า
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label className="block text-sm font-medium text-slate-300">
+                  หัวข้อข้อมูลเฉพาะทางที่ต้องการให้ AI ถามลูกค้า
+                </label>
+                <button
+                  type="button"
+                  onClick={handleGenerateQuestions}
+                  disabled={isGeneratingQuestions}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-orange-500/15 border border-orange-500/40 text-xs font-medium text-orange-300 hover:bg-orange-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  {isGeneratingQuestions ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      กำลังให้ AI สร้างคำถาม...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      ให้ AI แนะนำคำถาม (5 ข้อ)
+                    </>
+                  )}
+                </button>
+              </div>
+              {aiNotice && (
+                <p
+                  role="status"
+                  className={`text-xs mb-3 px-3 py-2 rounded-xl border ${
+                    aiNotice.tone === 'ai'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      : aiNotice.tone === 'fallback'
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                  }`}
+                >
+                  {aiNotice.text}
+                </p>
+              )}
               <div className="flex flex-wrap gap-2 mb-3">
-                {requiredFields.map((field, index) => (
-                  <span
-                    key={`${field}-${index}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-500/10 border border-orange-500/30 text-orange-200 text-xs"
-                  >
-                    {field}
-                    <button
-                      type="button"
-                      onClick={() => setRequiredFields((prev) => prev.filter((_, i) => i !== index))}
-                      aria-label={`ลบหัวข้อ ${field}`}
-                      className="text-orange-200 hover:text-white cursor-pointer"
+                {requiredFields.map((field, index) =>
+                  editingIndex === index ? (
+                    <span
+                      key={`edit-${index}`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#0b0f19] border border-orange-500 text-xs"
                     >
-                      ×
-                    </button>
-                  </span>
-                ))}
-                {fieldWarning && <p className="text-xs text-amber-400">{fieldWarning}</p>}
+                      <input
+                        type="text"
+                        value={editingValue}
+                        maxLength={MAX_FIELD_LENGTH}
+                        autoFocus
+                        onChange={(e) => setEditingValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            saveEditField();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            cancelEditField();
+                          }
+                        }}
+                        aria-label="แก้ไขข้อความคำถาม"
+                        className="w-48 sm:w-64 bg-transparent text-slate-100 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={saveEditField}
+                        aria-label="บันทึกการแก้ไข"
+                        className="text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelEditField}
+                        aria-label="ยกเลิกการแก้ไข"
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </span>
+                  ) : (
+                    <span
+                      key={`${field}-${index}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-500/10 border border-orange-500/30 text-orange-200 text-xs"
+                    >
+                      <span>{field}</span>
+                      <button
+                        type="button"
+                        onClick={() => startEditField(index)}
+                        aria-label={`แก้ไขหัวข้อ ${field}`}
+                        title="แก้ไขคำถาม"
+                        className="text-orange-200/80 hover:text-white cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeRequiredField(index)}
+                        aria-label={`ลบหัวข้อ ${field}`}
+                        title="ลบคำถาม"
+                        className="text-orange-200 hover:text-white cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )
+                )}
+                {fieldWarning && <p className="w-full text-xs text-amber-400">{fieldWarning}</p>}
                 {requiredFields.length === 0 && (
                   <span className="text-xs text-slate-500">ยังไม่มีหัวข้อคำถาม</span>
                 )}
@@ -321,8 +512,15 @@ export function CreateProjectWizardPage() {
                 <input
                   type="text"
                   value={newField}
-                  maxLength={40}
-                  onChange={(e) => { setNewField(e.target.value); if (e.target.value.length >= 40) setFieldWarning('จำกัด 40 ตัวอักษรต่อหัวข้อ'); else setFieldWarning(''); }}
+                  maxLength={MAX_FIELD_LENGTH}
+                  onChange={(e) => {
+                    setNewField(e.target.value);
+                    if (e.target.value.length >= MAX_FIELD_LENGTH) {
+                      setFieldWarning(`จำกัด ${MAX_FIELD_LENGTH} ตัวอักษรต่อหัวข้อ`);
+                    } else {
+                      setFieldWarning('');
+                    }
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
@@ -341,7 +539,12 @@ export function CreateProjectWizardPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setRequiredFields(CATEGORY_PRESETS[category] || [])}
+                  onClick={() => {
+                    setRequiredFields(CATEGORY_PRESETS[category] || []);
+                    setEditingIndex(null);
+                    setEditingValue('');
+                    setAiNotice(null);
+                  }}
                   className="px-3 rounded-xl border border-slate-700 text-xs text-slate-300 hover:border-slate-500 cursor-pointer"
                 >
                   เติมค่าเริ่มต้นตามหมวด

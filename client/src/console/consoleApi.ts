@@ -212,6 +212,28 @@ export async function rotateWebhookSecretApi(projectId: string): Promise<{
   return data;
 }
 
+export interface GenerateProjectQuestionsPayload {
+  category: string;
+  storeName?: string;
+  count?: number;
+}
+
+export interface GenerateProjectQuestionsResult {
+  questions: string[];
+  source: 'ai' | 'fallback';
+  fallbackReason?: 'AI_NOT_CONFIGURED' | 'AI_TIMEOUT' | 'AI_REQUEST_FAILED' | 'AI_INVALID_OUTPUT';
+}
+
+export async function generateProjectQuestionsApi(
+  payload: GenerateProjectQuestionsPayload
+): Promise<GenerateProjectQuestionsResult> {
+  const res = await api.post<{
+    success: boolean;
+    data: GenerateProjectQuestionsResult;
+  }>('/projects/generate-questions', payload);
+  return res.data.data;
+}
+
 // ==========================================
 // 2. Tickets & Messages API (Instant Cache)
 // ==========================================
