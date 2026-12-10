@@ -372,6 +372,7 @@ export async function getProjectTickets(
         take: limit,
         include: {
           technician: { select: { id: true, name: true, phone: true, area: true, specialty: true } },
+          review: { select: { id: true, rating: true, comment: true, createdAt: true } },
           _count: { select: { messages: true } },
         },
       }),

@@ -21,6 +21,7 @@ import {
   ArrowLeft,
   Sparkles,
   BookOpen,
+  BarChart3,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -43,10 +44,11 @@ import { ConversationsTab } from './tabs/ConversationsTab';
 import { SatisfactionTab } from './tabs/SatisfactionTab';
 import { TechniciansTab } from './tabs/TechniciansTab';
 import { SetupGuideTab } from './tabs/SetupGuideTab';
+import { BusinessInsightDashboard } from './analytics/BusinessInsightDashboard';
 import { belongsToProject, averageRating, avatarInitial } from './tabs/tabUtils';
 import { AuroraBackground, GlowingCard, ShimmerLink } from '../components/ui/twenty-first';
 
-type TabKey = 'tickets' | 'conversations' | 'satisfaction' | 'technicians' | 'guide';
+type TabKey = 'tickets' | 'dashboard' | 'conversations' | 'satisfaction' | 'technicians' | 'guide';
 
 interface NavMenuItem {
   key: TabKey;
@@ -75,6 +77,7 @@ export function ConsoleLayout() {
   const { user, logout } = useAuth();
 
   const [activeTab, setActiveTab] = useState<TabKey>('tickets');
+  const [ticketCategoryJump, setTicketCategoryJump] = useState<string | undefined>(undefined);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -283,10 +286,17 @@ export function ConsoleLayout() {
   const menuItems: NavMenuItem[] = [
     {
       key: 'tickets',
-      label: 'ภาพรวมและใบงาน (Tickets)',
+      label: 'จัดการใบงาน (Tickets)',
       shortLabel: 'ใบงาน',
       icon: ClipboardList,
       badge: ticketsCount,
+    },
+    {
+      key: 'dashboard',
+      label: 'แดชบอร์ด & วิเคราะห์ธุรกิจ',
+      shortLabel: 'วิเคราะห์',
+      icon: BarChart3,
+      badge: 'Insight',
     },
     {
       key: 'conversations',
@@ -523,19 +533,21 @@ export function ConsoleLayout() {
                 </span>
 
                 {!sidebarCollapsed && item.badge !== undefined && (
-                  isBadgeLoading && item.key !== 'guide' ? (
+                  isBadgeLoading && item.key !== 'guide' && item.key !== 'dashboard' ? (
                     <span
                       aria-label="กำลังโหลดตัวเลขสรุป"
                       className="h-5 w-8 rounded-full skeleton-shimmer shrink-0"
                     />
                   ) : (
                     <span
-                      title={badgeFailure && item.key !== 'guide' ? 'โหลดตัวเลขสรุปไม่สำเร็จ' : undefined}
+                      title={badgeFailure && item.key !== 'guide' && item.key !== 'dashboard' ? 'โหลดตัวเลขสรุปไม่สำเร็จ' : undefined}
                       className={`px-2 py-0.5 rounded-full text-[11px] font-mono shrink-0 ${active
                           ? 'bg-orange-500 text-white font-semibold'
-                          : item.key === 'guide' && hasBoundChatbot
-                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                            : 'bg-slate-800/90 text-slate-400'
+                          : item.key === 'dashboard'
+                            ? 'bg-orange-500/15 text-orange-300 border border-orange-500/30'
+                            : item.key === 'guide' && hasBoundChatbot
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-slate-800/90 text-slate-400'
                         }`}
                     >
                       {safeBadgeValue(item.badge)}
@@ -717,14 +729,14 @@ export function ConsoleLayout() {
                         <span>{item.label}</span>
                       </span>
                       {item.badge !== undefined && (
-                        isBadgeLoading && item.key !== 'guide' ? (
+                        isBadgeLoading && item.key !== 'guide' && item.key !== 'dashboard' ? (
                           <span
                             aria-label="กำลังโหลดตัวเลขสรุป"
                             className="h-5 w-8 rounded-full skeleton-shimmer"
                           />
                         ) : (
                           <span
-                            title={badgeFailure && item.key !== 'guide' ? 'โหลดตัวเลขสรุปไม่สำเร็จ' : undefined}
+                            title={badgeFailure && item.key !== 'guide' && item.key !== 'dashboard' ? 'โหลดตัวเลขสรุปไม่สำเร็จ' : undefined}
                             className={`px-2 py-0.5 rounded-full text-xs font-mono ${active ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-400'
                               }`}
                           >
@@ -885,7 +897,22 @@ export function ConsoleLayout() {
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-28 sm:pb-28 lg:pb-10 overflow-y-auto relative z-10">
           <div key={`${currentProject.id}-${activeTab}`} className="max-w-6xl mx-auto">
-            {activeTab === 'tickets' && <TicketsTab project={currentProject} />}
+            {activeTab === 'tickets' && (
+              <TicketsTab
+                project={currentProject}
+                initialCategoryFilter={ticketCategoryJump}
+                onConsumedCategoryFilter={() => setTicketCategoryJump(undefined)}
+              />
+            )}
+            {activeTab === 'dashboard' && (
+              <BusinessInsightDashboard
+                project={currentProject}
+                onOpenTicketsTable={(cat) => {
+                  setTicketCategoryJump(cat);
+                  setActiveTab('tickets');
+                }}
+              />
+            )}
             {activeTab === 'conversations' && <ConversationsTab project={currentProject} />}
             {activeTab === 'satisfaction' && <SatisfactionTab project={currentProject} />}
             {activeTab === 'technicians' && (
@@ -906,7 +933,7 @@ export function ConsoleLayout() {
         </main>
 
         <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#090e1c]/95 backdrop-blur-xl border-t border-slate-800/90 px-2 py-1.5">
-          <div className="grid grid-cols-5 gap-1">
+          <div className="grid grid-cols-6 gap-1">
             {menuItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.key;
