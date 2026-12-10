@@ -1,7 +1,6 @@
 import { useCallback, useState, useTransition, useRef, useEffect } from 'react';
 import {
   Search,
-  FileSpreadsheet,
   Printer,
   X,
   RotateCcw,
@@ -44,8 +43,6 @@ import {
   Zap,
   Repeat,
   Layers,
-  TrendingUp,
-  Award,
   Copy,
   ChevronDown,
   Columns3,
@@ -55,6 +52,7 @@ import {
   ClipboardCopy,
   Store,
   MessageCircle,
+  Download,
 } from 'lucide-react';
 import {
   MOCK_THREADS,
@@ -74,9 +72,17 @@ import {
   readCachedTechnicians,
 } from '../consoleApi';
 import api from '../../lib/api';
+import {
+  classifyTicketIssueCategory,
+  getPresetIssueCategoriesForStore,
+} from '../analytics/issueAnalytics';
+import { BusinessInsightDashboard } from '../analytics/BusinessInsightDashboard';
+import { ExportAnalyticsModal } from '../analytics/ExportAnalyticsModal';
 
 interface Props {
   project: ProjectItem;
+  initialCategoryFilter?: string;
+  onConsumedCategoryFilter?: () => void;
 }
 
 export type TicketStatus = ConsoleTicket['status'] | 'CANCELLED';
@@ -107,6 +113,7 @@ export interface DateRange {
 
 export interface ExtendedTicket extends Omit<ConsoleTicket, 'status'> {
   status: TicketStatus;
+  service?: string;
   priority?: TicketPriority;
   timeSlot?: string;
   address?: string;
@@ -334,15 +341,6 @@ function escapeHtml(v: unknown): string {
     if (c === '"') return '&quot;';
     return '&#39;';
   });
-}
-
-/** สรุปฟิลด์เฉพาะงาน (ไม่รวมคีย์ระบบที่ขึ้นต้นด้วย _) */
-function summarizeExtraFields(extra: unknown): string {
-  if (!extra || typeof extra !== 'object') return '';
-  return Object.entries(extra as Record<string, unknown>)
-    .filter(([k, v]) => !k.startsWith('_') && v !== undefined && v !== null && String(v).trim() !== '')
-    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
-    .join('; ');
 }
 
 const KANBAN_COLUMNS: { status: TicketStatus; backend: string }[] = [
@@ -877,6 +875,7 @@ function mapRawTicketToExtended(t: any, projectId: string): ExtendedTicket {
     customerName: t.customerName,
     customerPhone: t.customerPhone,
     channel: extra._channel || extra.channel || 'LINE OA',
+    service: t.service || undefined,
     subject: t.brand || 'งานแจ้งซ่อม',
     symptom: t.symptom,
     preferredDate: t.preferredDate ? String(t.preferredDate).slice(0, 10) : '',
@@ -916,7 +915,11 @@ function mapRawTechToItem(tc: any, projectId: string): TechnicianItem & { id: st
   };
 }
 
-export function TicketsTab({ project }: Props) {
+export function TicketsTab({
+  project,
+  initialCategoryFilter,
+  onConsumedCategoryFilter,
+}: Props) {
   const [tickets, setTickets] = useState<ExtendedTicket[]>(() =>
     project.id.startsWith('proj-')
       ? []
@@ -984,8 +987,19 @@ export function TicketsTab({ project }: Props) {
   const [statusFilter, setStatusFilter] = useState<TicketStatus | 'ALL'>('ALL');
   const [techFilter, setTechFilter] = useState<string>('ALL');
   const [channelFilter, setChannelFilter] = useState<string>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<string>(() => initialCategoryFilter || 'ALL');
   const [dateRange, setDateRange] = useState<DateRange>({ start: '', end: '' });
   const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
+  const [isExportAnalyticsOpen, setIsExportAnalyticsOpen] = useState(false);
+
+  useEffect(() => {
+    if (initialCategoryFilter) {
+      setCategoryFilter(initialCategoryFilter);
+      setActiveView('table');
+      setCurrentPage(1);
+      onConsumedCategoryFilter?.();
+    }
+  }, [initialCategoryFilter, onConsumedCategoryFilter]);
   // ตัวกรองด่วน: เฉพาะงานค้างดำเนินการ / เกินกำหนด
   const [slaOnly, setSlaOnly] = useState(false);
   // เวลาอ้างอิงสำหรับ SLA อัปเดตทุก 1 นาที
@@ -1063,6 +1077,7 @@ export function TicketsTab({ project }: Props) {
   const [createPriority, setCreatePriority] = useState<TicketPriority>('NORMAL');
   const [createAddress, setCreateAddress] = useState('');
   const [createAssignedTech, setCreateAssignedTech] = useState('');
+  const [createIssueCategory, setCreateIssueCategory] = useState('AUTO');
   const [createDynamicExtra, setCreateDynamicExtra] = useState<Record<string, string>>({});
 
   // Toast feedback
@@ -1469,6 +1484,8 @@ export function TicketsTab({ project }: Props) {
     const matchesStatus = statusFilter === 'ALL' || ticket.status === statusFilter;
     const matchesTech = techFilter === 'ALL' || ticket.assignedTechName === techFilter;
     const matchesChannel = channelFilter === 'ALL' || ticket.channel === channelFilter;
+    const ticketIssueCat = classifyTicketIssueCategory(ticket, project.category).label;
+    const matchesCategory = categoryFilter === 'ALL' || ticketIssueCat === categoryFilter;
     const matchesPriority = priorityFilter === 'ALL' || ticket.priority === priorityFilter;
     const matchesSla = !slaOnly || isTicketSlaOverdue(ticket, slaNowMs, slaToday);
 
@@ -1483,7 +1500,16 @@ export function TicketsTab({ project }: Props) {
       matchesDate = ticket.preferredDate === dateRange.start;
     }
 
-    return matchesSearch && matchesStatus && matchesTech && matchesChannel && matchesDate && matchesPriority && matchesSla;
+    return (
+      matchesSearch &&
+      matchesStatus &&
+      matchesTech &&
+      matchesChannel &&
+      matchesCategory &&
+      matchesDate &&
+      matchesPriority &&
+      matchesSla
+    );
   });
 
   // Sorting
@@ -1669,11 +1695,14 @@ export function TicketsTab({ project }: Props) {
       return;
     }
 
-    const cleanedExtra = Object.fromEntries(
+    const cleanedExtra: Record<string, string> = Object.fromEntries(
       Object.entries(createDynamicExtra)
         .map(([k, v]) => [k, v.trim()])
         .filter(([, v]) => v !== '')
     );
+    if (createIssueCategory && createIssueCategory !== 'AUTO') {
+      cleanedExtra._issueCategory = createIssueCategory;
+    }
 
     let createdDb: any = null;
     if (!project.id.startsWith('proj-')) {
@@ -1755,136 +1784,10 @@ export function TicketsTab({ project }: Props) {
     setCreatePriority('NORMAL');
     setCreateAddress('');
     setCreateAssignedTech('');
+    setCreateIssueCategory('AUTO');
     setCreateDynamicExtra({});
     setIsCreateModalOpen(false);
     showToast(`สร้างใบงานใหม่สำเร็จ: ${code} และบันทึกในปฏิทินแล้ว`, 'success');
-  };
-
-  // Export Excel (CSV UTF-8 BOM) ส่งออกตามตัวกรองที่ใช้อยู่
-  const handleExportExcel = () => {
-    const exportData = sortedTickets;
-    if (exportData.length === 0) {
-      showToast('ไม่มีใบงานตามตัวกรองปัจจุบันสำหรับส่งออก', 'error');
-      return;
-    }
-
-    const headers = [
-      'รหัส', 'สถานะ', 'ค้างดำเนินการ', 'ความเร่งด่วน', 'ช่องทาง', 'ลูกค้า', 'เบอร์',
-      'อุปกรณ์', 'อาการ', 'ที่อยู่', 'วันนัด', 'ช่วงเวลา', 'ช่าง', 'ยอดค่าใช้จ่าย', 'ข้อมูลเฉพาะงาน',
-    ];
-
-    // กันสูตร Excel ทำงานเอง (CSV injection) เมื่อข้อความขึ้นต้นด้วย = + @ หรือ -ตามด้วยข้อความ
-    const csvCell = (cell: unknown) => {
-      let v = String(cell ?? '');
-      if (/^[=+@\t\r]/.test(v) || /^-./.test(v)) v = `'${v}`;
-      return `"${v.replace(/"/g, '""')}"`;
-    };
-
-    const rows = exportData.map((t) => [
-      t.trackingCode,
-      STATUS_CONFIG[t.status]?.label || t.status,
-      isTicketSlaOverdue(t, slaNowMs, slaToday) ? 'ใช่' : '',
-      PRIORITY_CONFIG[t.priority || 'NORMAL'].label,
-      getChannelLabel(t.channel),
-      t.customerName,
-      t.customerPhone,
-      t.subject,
-      t.symptom,
-      t.address || '-',
-      t.preferredDate,
-      t.timeSlot || '-',
-      t.assignedTechName || 'ยังไม่ระบุ',
-      t.cost !== undefined ? t.cost : '',
-      summarizeExtraFields(t.extraDetails),
-    ].map(csvCell));
-
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `ใบงาน_${project.name}_${getTodayLocalDateStr()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-
-    showToast(`ดาวน์โหลดไฟล์ Excel เรียบร้อยแล้ว (${exportData.length} ใบงาน)`);
-  };
-
-  // Export PDF
-  const handleExportPDF = () => {
-    const exportData = filteredTickets.length > 0 ? filteredTickets : projectTickets;
-    if (exportData.length === 0) {
-      showToast('ไม่มีข้อมูลใบงานสำหรับพิมพ์หรือส่งออก PDF', 'error');
-      return;
-    }
-
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert('เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปเพื่อพิมพ์/บันทึก PDF');
-      return;
-    }
-
-    const rowsHtml = exportData
-      .map(
-        (t, idx) => `
-        <tr style="border-bottom: 1px solid #E5E5E5;">
-          <td style="padding: 8px; text-align: center; font-size: 11px; color: #888888;">${idx + 1}</td>
-          <td style="padding: 8px; font-weight: 600; font-family: monospace; font-size: 12px; color: #EA580C;">${t.trackingCode}</td>
-          <td style="padding: 8px; font-size: 12px; color: #171717;">${t.customerName}<br><span style="color: #888888; font-size: 10px;">${t.customerPhone}</span></td>
-          <td style="padding: 8px; font-size: 12px; color: #171717;">${t.subject}<br><span style="color: #888888; font-size: 10px;">${t.symptom}</span></td>
-          <td style="padding: 8px; font-size: 11px; white-space: nowrap; color: #404040;">${t.preferredDate}<br><span style="color: #888888; font-size: 10px;">${t.timeSlot || ''}</span></td>
-          <td style="padding: 8px; font-size: 11px; color: #404040;">${t.assignedTechName || '<span style="color: #AAAAAA;">- ยังไม่ระบุ -</span>'}</td>
-          <td style="padding: 8px; text-align: center; font-size: 11px;">
-            <span style="display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 600; background-color: ${STATUS_CONFIG[t.status]?.bgColor || '#F3F4F6'
-          }; color: ${STATUS_CONFIG[t.status]?.textColor || '#4B5563'};">
-              ${STATUS_CONFIG[t.status]?.label || t.status}
-            </span>
-          </td>
-        </tr>
-      `
-      )
-      .join('');
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>รายงานใบงาน_${project.name}_${getTodayLocalDateStr()}</title>
-          <meta charset="utf-8" />
-          <style>
-            @media print {
-              @page { size: A4 landscape; margin: 15mm; }
-              body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            }
-            body { font-family: sans-serif; color: #171717; padding: 20px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 15px; }
-            th { background-color: #F8FAFC; padding: 8px; font-size: 11px; text-align: left; border-bottom: 2px solid #CBD5E1; color: #334155; }
-          </style>
-        </head>
-        <body>
-          <h2 style="margin: 0; color: #0F172A;">รายงานสรุปใบงานบริการ — ${project.name}</h2>
-          <p style="color: #64748B; font-size: 12px; margin: 4px 0 16px 0;">หมวดหมู่: ${project.category} | สาขา: ${project.branchName} | วันที่จัดพิมพ์: ${new Date().toLocaleDateString('th-TH')}</p>
-          <table>
-            <thead>
-              <tr>
-                <th style="width: 35px; text-align: center;">ลำดับ</th>
-                <th style="width: 90px;">รหัสใบงาน</th>
-                <th style="width: 150px;">ข้อมูลลูกค้า</th>
-                <th>อาการเสีย / รายละเอียด</th>
-                <th style="width: 100px;">วัน-เวลานัด</th>
-                <th style="width: 120px;">ช่างผู้ดูแล</th>
-                <th style="width: 120px; text-align: center;">สถานะ</th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
-          <script>window.onload = function() { window.print(); };</script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
   };
 
   // Calendar View Helpers (สร้างตารางปฏิทิน 7 คอลัมน์เต็มเดือน)
@@ -1972,22 +1875,12 @@ export function TicketsTab({ project }: Props) {
               <div className="w-px h-4 bg-slate-800" />
               <button
                 type="button"
-                onClick={handleExportExcel}
-                className="h-[32px] px-2.5 rounded-lg hover:bg-slate-800/80 text-slate-400 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
-                title="ส่งออก Excel (.csv)"
+                onClick={() => setIsExportAnalyticsOpen(true)}
+                className="h-[32px] px-2.5 rounded-lg hover:bg-orange-500/15 text-orange-300 hover:text-orange-200 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                title="ส่งออกรายงานวิเคราะห์ธุรกิจ รายสัปดาห์ / รายเดือน / รายปี (กราฟ PDF & Excel 4 ชีต)"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Excel</span>
-              </button>
-              <div className="w-px h-4 bg-slate-800" />
-              <button
-                type="button"
-                onClick={handleExportPDF}
-                className="h-[32px] px-2.5 rounded-lg hover:bg-slate-800/80 text-slate-400 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
-                title="พิมพ์หรือบันทึกเป็น PDF"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>PDF</span>
+                <Download className="w-3.5 h-3.5 text-orange-400" />
+                <span>Export รายงาน (Excel / PDF)</span>
               </button>
             </div>
 
@@ -2312,6 +2205,31 @@ export function TicketsTab({ project }: Props) {
             <option value="Walk-in">หน้าร้าน / โทรศัพท์</option>
           </select>
 
+          {/* Issue Category Filter */}
+          <select
+            value={categoryFilter}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="h-[36px] px-3 rounded-lg bg-[#0b0f19] border border-slate-700/80 text-[11px] font-medium text-slate-200 focus:border-orange-500 cursor-pointer hover:border-slate-600 transition-colors max-w-[230px]"
+            title="กรองตามหมวดหมู่ปัญหา (Issue Category)"
+          >
+            <option value="ALL">หมวดปัญหา: ทั้งหมด</option>
+            {Array.from(
+              new Set([
+                ...getPresetIssueCategoriesForStore(project.category).map((p) => p.label),
+                ...projectTickets.map(
+                  (t) => classifyTicketIssueCategory(t, project.category).label
+                ),
+              ])
+            ).map((catLabel) => (
+              <option key={catLabel} value={catLabel}>
+                {catLabel}
+              </option>
+            ))}
+          </select>
+
           {/* Date Range Picker */}
           <CustomDarkDateRangePicker
             range={dateRange}
@@ -2329,6 +2247,7 @@ export function TicketsTab({ project }: Props) {
               statusFilter !== 'ALL' ? 'สถานะ' : '',
               techFilter !== 'ALL' ? 'ช่าง' : '',
               channelFilter !== 'ALL' ? 'ช่องทาง' : '',
+              categoryFilter !== 'ALL' ? 'หมวดปัญหา' : '',
               dateRange.start ? 'วันที่' : '',
               priorityFilter !== 'ALL' ? 'เร่งด่วน' : '',
               slaOnly ? 'งานค้าง' : '',
@@ -2348,6 +2267,7 @@ export function TicketsTab({ project }: Props) {
                     setStatusFilter('ALL');
                     setTechFilter('ALL');
                     setChannelFilter('ALL');
+                    setCategoryFilter('ALL');
                     setDateRange({ start: '', end: '' });
                     setPriorityFilter('ALL');
                     setSlaOnly(false);
@@ -2482,6 +2402,7 @@ export function TicketsTab({ project }: Props) {
                   setStatusFilter('ALL');
                   setTechFilter('ALL');
                   setChannelFilter('ALL');
+                  setCategoryFilter('ALL');
                   setDateRange({ start: '', end: '' });
                   setPriorityFilter('ALL');
                   setSlaOnly(false);
@@ -2646,7 +2567,7 @@ export function TicketsTab({ project }: Props) {
                             </div>
                           </td>
 
-                          {/* Subject & Address */}
+                          {/* Subject, Issue Category & Address */}
                           <td className="py-4 px-4 align-top space-y-1">
                             <div className="font-semibold text-sm text-slate-100 line-clamp-1">
                               {ticket.subject && ticket.subject !== '-' ? (
@@ -2662,6 +2583,30 @@ export function TicketsTab({ project }: Props) {
                                 <span className="text-slate-600 italic text-[11px]">ไม่มีรายละเอียดเพิ่มเติม</span>
                               )}
                             </div>
+                            {(() => {
+                              const cat = classifyTicketIssueCategory(ticket, project.category);
+                              return (
+                                <div className="pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCategoryFilter((prev) =>
+                                        prev === cat.label ? 'ALL' : cat.label
+                                      );
+                                      setCurrentPage(1);
+                                    }}
+                                    title="คลิกเพื่อกรองเฉพาะหมวดหมู่ปัญหานี้"
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-[10px] text-slate-300 font-medium cursor-pointer transition-colors"
+                                  >
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: cat.color }}
+                                    />
+                                    <span className="truncate max-w-[200px]">{cat.label}</span>
+                                  </button>
+                                </div>
+                              );
+                            })()}
                             {ticket.address && ticket.address !== '-' && ticket.address.trim() !== '' ? (
                               <div className="pt-1 flex items-center gap-1 text-[11px] text-slate-400">
                                 <MapPin className="w-3 h-3 text-orange-400 shrink-0" />
@@ -3378,791 +3323,28 @@ export function TicketsTab({ project }: Props) {
         );
       })()}
 
-      {/* VIEW 3: FULL COMPREHENSIVE ANALYTICS & PERFORMANCE DASHBOARD */}
-      {activeView === 'dashboard' && (() => {
-        const dashTickets = filteredTickets;
-        const totalTickets = dashTickets.length;
-        const allProjectCount = projectTickets.length;
-        const isDashFiltered =
-          Boolean(searchQuery) ||
-          statusFilter !== 'ALL' ||
-          techFilter !== 'ALL' ||
-          channelFilter !== 'ALL' ||
-          Boolean(dateRange.start) ||
-          priorityFilter !== 'ALL';
-
-        const completedTickets = dashTickets.filter((t) => t.status === 'COMPLETED');
-        const inProgressTickets = dashTickets.filter((t) => t.status === 'IN_PROGRESS');
-        const assignedTickets = dashTickets.filter((t) => t.status === 'ASSIGNED');
-        const pendingTickets = dashTickets.filter((t) => t.status === 'PENDING');
-        const cancelledTickets = dashTickets.filter((t) => t.status === 'CANCELLED');
-
-        const totalRevenue = completedTickets.reduce((sum, t) => sum + (t.cost || 0), 0);
-        const completionRate = totalTickets > 0 ? Math.round((completedTickets.length / totalTickets) * 100) : 0;
-        const availableTechs = projectTechs.filter((t) => t.status === 'AVAILABLE');
-        const totalTechs = projectTechs.length;
-
-        // CSAT calculation
-        const ratedTickets = dashTickets.filter((t) => t.csatRating);
-        const avgCsat = ratedTickets.length > 0
-          ? (ratedTickets.reduce((sum, t) => sum + (t.csatRating || 5), 0) / ratedTickets.length).toFixed(1)
-          : '0.0';
-
-        // Priority breakdown
-        const urgentCount = dashTickets.filter((t) => t.priority === 'URGENT').length;
-        const normalCount = dashTickets.filter((t) => (t.priority || 'NORMAL') === 'NORMAL').length;
-        const lowCount = dashTickets.filter((t) => t.priority === 'LOW').length;
-
-        // Helper for SVG Donut Chart segments
-        const renderDonutSvg = (
-          segments: {
-            key: string;
-            label: string;
-            count: number;
-            stroke: string;
-            active: boolean;
-            onClick: () => void;
-          }[],
-          centerLabel: string,
-          centerSub: string
-        ) => {
-          const radius = 50;
-          const circumference = 2 * Math.PI * radius;
-          const sum = segments.reduce((acc, s) => acc + s.count, 0);
-          let cumulative = 0;
-
-          return (
-            <div className="relative w-36 h-36 shrink-0 flex items-center justify-center">
-              <svg viewBox="0 0 132 132" className="w-full h-full -rotate-90">
-                <circle
-                  cx="66"
-                  cy="66"
-                  r={radius}
-                  fill="transparent"
-                  stroke="rgba(30, 41, 59, 0.8)"
-                  strokeWidth="16"
-                />
-                {sum > 0 &&
-                  segments.map((seg) => {
-                    if (seg.count === 0) return null;
-                    const segLen = (seg.count / sum) * circumference;
-                    const dashArray = `${Math.max(segLen - 2, 0)} ${circumference}`;
-                    const dashOffset = -cumulative;
-                    cumulative += segLen;
-                    return (
-                      <circle
-                        key={seg.key}
-                        cx="66"
-                        cy="66"
-                        r={radius}
-                        fill="transparent"
-                        stroke={seg.stroke}
-                        strokeWidth={seg.active ? '20' : '16'}
-                        strokeDasharray={dashArray}
-                        strokeDashoffset={dashOffset}
-                        strokeLinecap="butt"
-                        onClick={seg.onClick}
-                        className="cursor-pointer transition-all duration-300 hover:opacity-85"
-                        style={{
-                          filter: seg.active ? `drop-shadow(0 0 6px ${seg.stroke})` : undefined,
-                        }}
-                      >
-                        <title>{`${seg.label}: ${seg.count} งาน (${Math.round((seg.count / sum) * 100)}%) — คลิกเพื่อกรอง`}</title>
-                      </circle>
-                    );
-                  })}
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
-                <span className="text-2xl font-black text-white leading-none">{centerLabel}</span>
-                <span className="text-[10px] text-slate-400 mt-1">{centerSub}</span>
-              </div>
-            </div>
-          );
-        };
-
-        const channelSegments = [
-          {
-            key: 'LINE OA',
-            label: 'LINE OA',
-            count: dashTickets.filter((t) => t.channel === 'LINE OA').length,
-            stroke: '#10b981',
-            dotClass: 'bg-emerald-400',
-            textClass: 'text-emerald-400',
-            active: channelFilter === 'LINE OA',
-            onClick: () => {
-              setChannelFilter((prev) => (prev === 'LINE OA' ? 'ALL' : 'LINE OA'));
+      {/* VIEW 3: DASHBOARD & BUSINESS INSIGHTS (Issue Categories, Trends & Actionable Analytics) */}
+      {activeView === 'dashboard' && (
+        <BusinessInsightDashboard
+          project={project}
+          ticketsProp={projectTickets}
+          techsProp={projectTechs}
+          onOpenTicketsTable={(cat) => {
+            if (cat) {
+              setCategoryFilter(cat);
               setCurrentPage(1);
-            },
-          },
-          {
-            key: 'Walk-in',
-            label: 'หน้าร้าน / โทรศัพท์',
-            count: dashTickets.filter((t) => t.channel === 'Walk-in').length,
-            stroke: '#3b82f6',
-            dotClass: 'bg-blue-400',
-            textClass: 'text-blue-400',
-            active: channelFilter === 'Walk-in',
-            onClick: () => {
-              setChannelFilter((prev) => (prev === 'Walk-in' ? 'ALL' : 'Walk-in'));
-              setCurrentPage(1);
-            },
-          },
-          {
-            key: 'Voicebot',
-            label: 'Voicebot',
-            count: dashTickets.filter((t) => t.channel === 'Voicebot').length,
-            stroke: '#f97316',
-            dotClass: 'bg-orange-400',
-            textClass: 'text-orange-400',
-            active: channelFilter === 'Voicebot',
-            onClick: () => {
-              setChannelFilter((prev) => (prev === 'Voicebot' ? 'ALL' : 'Voicebot'));
-              setCurrentPage(1);
-            },
-          },
-        ];
-
-        const statusSegments = [
-          {
-            key: 'COMPLETED',
-            label: 'ปิดงานเรียบร้อย',
-            count: completedTickets.length,
-            stroke: '#10b981',
-            dotClass: 'bg-emerald-400',
-            textClass: 'text-emerald-400',
-            active: statusFilter === 'COMPLETED',
-            onClick: () => {
-              setStatusFilter((prev) => (prev === 'COMPLETED' ? 'ALL' : 'COMPLETED'));
-              setCurrentPage(1);
-            },
-          },
-          {
-            key: 'IN_PROGRESS',
-            label: 'กำลังดำเนินการ',
-            count: inProgressTickets.length,
-            stroke: '#f59e0b',
-            dotClass: 'bg-amber-400',
-            textClass: 'text-amber-400',
-            active: statusFilter === 'IN_PROGRESS',
-            onClick: () => {
-              setStatusFilter((prev) => (prev === 'IN_PROGRESS' ? 'ALL' : 'IN_PROGRESS'));
-              setCurrentPage(1);
-            },
-          },
-          {
-            key: 'ASSIGNED',
-            label: 'มอบหมายช่างแล้ว',
-            count: assignedTickets.length,
-            stroke: '#3b82f6',
-            dotClass: 'bg-blue-400',
-            textClass: 'text-blue-400',
-            active: statusFilter === 'ASSIGNED',
-            onClick: () => {
-              setStatusFilter((prev) => (prev === 'ASSIGNED' ? 'ALL' : 'ASSIGNED'));
-              setCurrentPage(1);
-            },
-          },
-          {
-            key: 'PENDING',
-            label: 'รอดำเนินการ',
-            count: pendingTickets.length,
-            stroke: '#94a3b8',
-            dotClass: 'bg-slate-400',
-            textClass: 'text-slate-300',
-            active: statusFilter === 'PENDING',
-            onClick: () => {
-              setStatusFilter((prev) => (prev === 'PENDING' ? 'ALL' : 'PENDING'));
-              setCurrentPage(1);
-            },
-          },
-          {
-            key: 'CANCELLED',
-            label: 'ยกเลิกใบงาน',
-            count: cancelledTickets.length,
-            stroke: '#ef4444',
-            dotClass: 'bg-red-400',
-            textClass: 'text-red-400',
-            active: statusFilter === 'CANCELLED',
-            onClick: () => {
-              setStatusFilter((prev) => (prev === 'CANCELLED' ? 'ALL' : 'CANCELLED'));
-              setCurrentPage(1);
-            },
-          },
-        ];
-
-        const prioritySegments = [
-          {
-            key: 'URGENT',
-            label: 'ด่วนมาก (Urgent)',
-            count: urgentCount,
-            stroke: '#ef4444',
-            dotClass: 'bg-red-400',
-            textClass: 'text-red-400',
-            active: priorityFilter === 'URGENT',
-            onClick: () => {
-              setPriorityFilter((prev) => (prev === 'URGENT' ? 'ALL' : 'URGENT'));
-              setCurrentPage(1);
-            },
-          },
-          {
-            key: 'NORMAL',
-            label: 'ปกติ (Normal)',
-            count: normalCount,
-            stroke: '#f97316',
-            dotClass: 'bg-orange-400',
-            textClass: 'text-orange-400',
-            active: priorityFilter === 'NORMAL',
-            onClick: () => {
-              setPriorityFilter((prev) => (prev === 'NORMAL' ? 'ALL' : 'NORMAL'));
-              setCurrentPage(1);
-            },
-          },
-          {
-            key: 'LOW',
-            label: 'ไม่เร่งด่วน (Low)',
-            count: lowCount,
-            stroke: '#64748b',
-            dotClass: 'bg-slate-400',
-            textClass: 'text-slate-300',
-            active: priorityFilter === 'LOW',
-            onClick: () => {
-              setPriorityFilter((prev) => (prev === 'LOW' ? 'ALL' : 'LOW'));
-              setCurrentPage(1);
-            },
-          },
-        ];
-
-        return (
-          <div className="space-y-5 animate-in fade-in duration-200">
-            {/* Dashboard Header Banner */}
-            <div className="p-5 rounded-2xl bg-gradient-to-r from-[#111827] via-[#162032] to-[#111827] border border-slate-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-orange-500/15 border border-orange-500/30 text-orange-400 flex items-center justify-center shrink-0 shadow-sm">
-                  <BarChart3 className="w-6 h-6" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-lg font-bold text-white tracking-tight">
-                      ภาพรวมสถิติ &amp; ประสิทธิภาพการดำเนินงาน
-                    </h3>
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      เรียลไทม์
-                    </span>
-                    {isDashFiltered && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-orange-500/15 text-orange-300 border border-orange-500/30">
-                        กำลังกรอง {totalTickets} / {allProjectCount} ใบงาน
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-400 mt-1">
-                    วิเคราะห์ข้อมูลใบงานแบบกราฟวงกลมแบ่งสัดส่วน • คลิกที่กราฟหรือใช้ตัวกรองด้านบนเพื่อดูข้อมูลเฉพาะกลุ่ม • {project.name}
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {isDashFiltered && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setStatusFilter('ALL');
-                      setTechFilter('ALL');
-                      setChannelFilter('ALL');
-                      setDateRange({ start: '', end: '' });
-                      setPriorityFilter('ALL');
-                      setSlaOnly(false);
-                      setCurrentPage(1);
-                    }}
-                    className="px-3 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>ล้างตัวกรอง</span>
-                  </button>
-                )}
-                <div className="px-3.5 py-2 rounded-xl bg-[#0b0f19] border border-slate-700 text-xs text-slate-300 font-medium flex items-center gap-2">
-                  <CalendarIcon className="w-3.5 h-3.5 text-orange-400" />
-                  <span>
-                    ประจำเดือน {monthThaiNames[new Date().getMonth()]} {new Date().getFullYear() + 543}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleExportExcel}
-                  className="px-3 py-2 rounded-xl bg-[#0b0f19] hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
-                  title="ส่งออกรายงาน Excel"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Excel</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportPDF}
-                  className="px-3 py-2 rounded-xl bg-[#0b0f19] hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
-                  title="พิมพ์รายงาน PDF"
-                >
-                  <Printer className="w-3.5 h-3.5 text-blue-400" />
-                  <span>PDF</span>
-                </button>
-              </div>
-            </div>
-
-            {/* 5 Executive KPI Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-              {/* KPI 1: Revenue */}
-              <div className="p-4 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm flex flex-col justify-between">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-slate-400">รายได้รวมที่ปิดงาน</span>
-                  <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
-                    <DollarSign className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-2">
-                  <div className="text-2xl font-bold font-mono text-emerald-400">
-                    ฿{totalRevenue.toLocaleString()}
-                  </div>
-                  <div className="text-[11px] text-emerald-400 font-medium mt-1 flex items-center gap-1">
-                    <TrendingUp className="w-3 h-3" />
-                    <span>
-                      เฉลี่ย ฿
-                      {(completedTickets.length > 0
-                        ? Math.round(totalRevenue / completedTickets.length)
-                        : 0
-                      ).toLocaleString()}{' '}
-                      / ใบงาน
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* KPI 2: Completion Rate */}
-              <div className="p-4 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm flex flex-col justify-between">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-slate-400">อัตราปิดงานสำเร็จ</span>
-                  <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-400 border border-blue-500/20 flex items-center justify-center">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-2">
-                  <div className="text-2xl font-bold font-mono text-blue-400">
-                    {completionRate}%
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-1 flex items-center justify-between">
-                    <span>{completedTickets.length} / {totalTickets} ใบงาน</span>
-                    <span className="text-blue-400 font-semibold">เป้าหมาย &gt; 80%</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* KPI 3: CSAT */}
-              <div className="p-4 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm flex flex-col justify-between">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-slate-400">ความพึงพอใจ (CSAT)</span>
-                  <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center justify-center">
-                    <Star className="w-4 h-4 fill-amber-400" />
-                  </div>
-                </div>
-                <div className="mt-2">
-                  <div className="text-2xl font-bold font-mono text-amber-400 flex items-center gap-1">
-                    <span>{avgCsat}</span>
-                    <span className="text-xs font-normal text-slate-400">/ 5.0</span>
-                  </div>
-                  <div className="text-[11px] text-amber-400/90 mt-1 flex items-center gap-1">
-                    <span>★★★★★</span>
-                    <span className="text-slate-400">({ratedTickets.length} รีวิว)</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* KPI 4: Tech Readiness */}
-              <div className="p-4 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm flex flex-col justify-between">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-slate-400">ความพร้อมทีมช่าง</span>
-                  <div className="w-8 h-8 rounded-xl bg-purple-500/10 text-purple-400 border border-purple-500/20 flex items-center justify-center">
-                    <UserCheck className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-2">
-                  <div className="text-2xl font-bold font-mono text-white">
-                    {availableTechs.length} <span className="text-sm font-normal text-slate-400">/ {totalTechs} คน</span>
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <span>พร้อมรับงาน ({Math.round((availableTechs.length / (totalTechs || 1)) * 100)}%)</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* KPI 5: Urgent Queue */}
-              <div className="p-4 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm flex flex-col justify-between">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-slate-400">เคสด่วนที่ต้องดูแล</span>
-                  <div className="w-8 h-8 rounded-xl bg-red-500/10 text-red-400 border border-red-500/20 flex items-center justify-center">
-                    <Flame className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-2">
-                  <div className="text-2xl font-bold font-mono text-red-400">
-                    {urgentCount} <span className="text-xs font-normal text-slate-400">เคส</span>
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-red-400" />
-                    <span>ตอบกลับเฉลี่ย &lt; 15 นาที</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Row 2: 3 Interactive Donut Charts (Filterable by clicking slices or legends) */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              {/* Donut 1: Channel Acquisition */}
-              <div className="p-5 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm flex flex-col justify-between space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 rounded-lg bg-orange-500/10 text-orange-400">
-                      <TrendingUp className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-white">สัดส่วนช่องทางแจ้งซ่อม</h4>
-                      <p className="text-[11px] text-slate-400">คลิกที่กราฟเพื่อกรองช่องทาง</p>
-                    </div>
-                  </div>
-                  {channelFilter !== 'ALL' && (
-                    <button
-                      type="button"
-                      onClick={() => setChannelFilter('ALL')}
-                      className="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/30 cursor-pointer hover:bg-orange-500/25"
-                    >
-                      รีเซ็ต
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center gap-5">
-                  {renderDonutSvg(channelSegments, `${totalTickets}`, 'ใบงาน')}
-                  <div className="flex-1 w-full space-y-2">
-                    {channelSegments.map((seg) => {
-                      const pct = totalTickets > 0 ? Math.round((seg.count / totalTickets) * 100) : 0;
-                      return (
-                        <button
-                          key={seg.key}
-                          type="button"
-                          onClick={seg.onClick}
-                          className={`w-full flex items-center justify-between p-2 rounded-xl border text-xs transition-all cursor-pointer ${
-                            seg.active
-                              ? 'bg-orange-500/10 border-orange-500/50 ring-1 ring-orange-500/30'
-                              : 'bg-[#0b0f19] border-slate-800 hover:border-slate-700'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 font-medium text-slate-200">
-                            <span className={`w-2.5 h-2.5 rounded-full ${seg.dotClass}`} />
-                            <span>{seg.label}</span>
-                          </span>
-                          <span className="flex items-center gap-2 font-mono">
-                            <span className="text-slate-400 text-[11px]">{seg.count} งาน</span>
-                            <span className={`font-bold ${seg.textClass}`}>{pct}%</span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Donut 2: Status Pipeline */}
-              <div className="p-5 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm flex flex-col justify-between space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-400">
-                      <Layers className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-white">สัดส่วนสถานะใบงาน</h4>
-                      <p className="text-[11px] text-slate-400">คลิกที่กราฟเพื่อกรองสถานะ</p>
-                    </div>
-                  </div>
-                  {statusFilter !== 'ALL' ? (
-                    <button
-                      type="button"
-                      onClick={() => setStatusFilter('ALL')}
-                      className="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/30 cursor-pointer hover:bg-orange-500/25"
-                    >
-                      รีเซ็ต
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setActiveView('table')}
-                      className="text-[11px] text-orange-400 hover:underline font-semibold cursor-pointer flex items-center gap-1"
-                    >
-                      <span>ดูตาราง</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center gap-5">
-                  {renderDonutSvg(statusSegments, `${completionRate}%`, 'ปิดงานแล้ว')}
-                  <div className="flex-1 w-full space-y-1.5">
-                    {statusSegments.map((seg) => {
-                      const pct = totalTickets > 0 ? Math.round((seg.count / totalTickets) * 100) : 0;
-                      return (
-                        <button
-                          key={seg.key}
-                          type="button"
-                          onClick={seg.onClick}
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl border text-xs transition-all cursor-pointer ${
-                            seg.active
-                              ? 'bg-orange-500/10 border-orange-500/50 ring-1 ring-orange-500/30'
-                              : 'bg-[#0b0f19] border-slate-800 hover:border-slate-700'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 font-medium text-slate-200 truncate">
-                            <span className={`w-2 h-2 rounded-full shrink-0 ${seg.dotClass}`} />
-                            <span className="truncate">{seg.label}</span>
-                          </span>
-                          <span className="flex items-center gap-2 font-mono shrink-0">
-                            <span className="text-slate-400 text-[11px]">{seg.count}</span>
-                            <span className={`font-bold ${seg.textClass}`}>{pct}%</span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Donut 3: Priority Breakdown */}
-              <div className="p-5 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm flex flex-col justify-between space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 rounded-lg bg-red-500/10 text-red-400">
-                      <Flame className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-white">สัดส่วนความเร่งด่วน</h4>
-                      <p className="text-[11px] text-slate-400">คลิกที่กราฟเพื่อกรองระดับงาน</p>
-                    </div>
-                  </div>
-                  {priorityFilter !== 'ALL' && (
-                    <button
-                      type="button"
-                      onClick={() => setPriorityFilter('ALL')}
-                      className="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/30 cursor-pointer hover:bg-orange-500/25"
-                    >
-                      รีเซ็ต
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center gap-5">
-                  {renderDonutSvg(prioritySegments, `${urgentCount}`, 'เคสด่วนมาก')}
-                  <div className="flex-1 w-full space-y-2">
-                    {prioritySegments.map((seg) => {
-                      const pct = totalTickets > 0 ? Math.round((seg.count / totalTickets) * 100) : 0;
-                      return (
-                        <button
-                          key={seg.key}
-                          type="button"
-                          onClick={seg.onClick}
-                          className={`w-full flex items-center justify-between p-2 rounded-xl border text-xs transition-all cursor-pointer ${
-                            seg.active
-                              ? 'bg-orange-500/10 border-orange-500/50 ring-1 ring-orange-500/30'
-                              : 'bg-[#0b0f19] border-slate-800 hover:border-slate-700'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 font-medium text-slate-200">
-                            <span className={`w-2.5 h-2.5 rounded-full ${seg.dotClass}`} />
-                            <span>{seg.label}</span>
-                          </span>
-                          <span className="flex items-center gap-2 font-mono">
-                            <span className="text-slate-400 text-[11px]">{seg.count} งาน</span>
-                            <span className={`font-bold ${seg.textClass}`}>{pct}%</span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Row 3: Leaderboard & Common Issues */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* Technician Leaderboard Card */}
-              <div className="p-5 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400">
-                      <Award className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-white">ทำเนียบผลงานช่างยอดเยี่ยม (Top Technicians)</h4>
-                      <p className="text-[11px] text-slate-400">จัดอันดับตามจำนวนงานที่ปิดสำเร็จและคะแนนความพึงพอใจ</p>
-                    </div>
-                  </div>
-                  <span className="text-xs text-slate-400 font-mono">ทั้งหมด {projectTechs.length} คน</span>
-                </div>
-
-                <div className="space-y-2.5">
-                  {projectTechs.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-slate-500 bg-[#0b0f19] rounded-xl border border-slate-800">
-                      ยังไม่มีรายชื่อช่างในโปรเจกต์นี้
-                    </div>
-                  ) : (
-                    projectTechs.slice(0, 4).map((tech, idx) => {
-                      const isAvailable = tech.status === 'AVAILABLE';
-                      const medals = ['🥇', '🥈', '🥉', '🎖️'];
-                      const techJobCount = dashTickets.filter((t) => t.assignedTechName === tech.name).length;
-                      const techRated = dashTickets.filter((t) => t.assignedTechName === tech.name && t.csatRating);
-                      const techAvgRating = techRated.length > 0
-                        ? (techRated.reduce((s, t) => s + (t.csatRating || 0), 0) / techRated.length).toFixed(1)
-                        : '-';
-                      return (
-                        <div
-                          key={tech.id}
-                          className="p-3 rounded-xl bg-[#0b0f19] border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-3 transition-colors"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center text-sm font-bold shrink-0">
-                              {medals[idx]}
-                            </div>
-                            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-orange-500 to-orange-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-sm">
-                              {tech.name.replace(/^ช่าง/, '').trim().charAt(0)}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
-                                <span>{tech.name}</span>
-                                <span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.2 rounded-full font-medium ${isAvailable ? 'text-emerald-400 bg-emerald-500/10' : 'text-amber-400 bg-amber-500/10'}`}>
-                                  <span className={`w-1 h-1 rounded-full ${isAvailable ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                                  {isAvailable ? 'พร้อมรับงาน' : 'ติดงาน'}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-slate-400 truncate">{tech.specialty}</div>
-                            </div>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <div className="text-xs font-bold text-white font-mono">{techJobCount} งาน</div>
-                            <div className="flex items-center gap-1 text-amber-400 text-[10px] font-semibold mt-0.5 justify-end">
-                              <Star className="w-3 h-3 fill-amber-400" />
-                              <span>{techAvgRating} / 5.0</span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-
-              {/* Common Issues & Equipment Insights */}
-              <div className="p-5 rounded-2xl bg-[#111827] border border-slate-800 shadow-sm space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 rounded-lg bg-orange-500/10 text-orange-400">
-                      <Wrench className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-white">วิเคราะห์ประเภทอาการเสีย &amp; ปัญหาที่พบบ่อย</h4>
-                      <p className="text-[11px] text-slate-400">สถิติอาการแจ้งซ่อมจากใบงานจริงในระบบ</p>
-                    </div>
-                  </div>
-                  <span className="text-[11px] text-orange-400 font-semibold bg-orange-500/10 px-2 py-0.5 rounded-full border border-orange-500/20">
-                    ความถี่สูงสุด
-                  </span>
-                </div>
-
-                {(() => {
-                  const issueCounts = new Map<string, number>();
-                  dashTickets.forEach((t) => {
-                    const key = (t.subject && t.subject !== '-' ? t.subject : t.symptom) || 'ไม่ระบุอาการ';
-                    issueCounts.set(key, (issueCounts.get(key) || 0) + 1);
-                  });
-                  const colors = ['bg-orange-500', 'bg-blue-500', 'bg-emerald-500', 'bg-purple-500'];
-                  const topIssues = Array.from(issueCounts.entries())
-                    .sort((a, b) => b[1] - a[1])
-                    .slice(0, 4)
-                    .map(([issue, cnt], i) => ({
-                      issue,
-                      count: `${cnt} ครั้ง`,
-                      percent: totalTickets > 0 ? Math.round((cnt / totalTickets) * 100) : 0,
-                      color: colors[i % colors.length],
-                    }));
-
-                  if (topIssues.length === 0) {
-                    return (
-                      <div className="p-6 text-center text-xs text-slate-500 bg-[#0b0f19] rounded-xl border border-slate-800">
-                        ยังไม่มีข้อมูลอาการแจ้งซ่อมในระบบ
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="space-y-3 text-xs">
-                      {topIssues.map((row) => (
-                        <div key={row.issue} className="space-y-1">
-                          <div className="flex justify-between text-slate-300">
-                            <span className="font-medium text-slate-200 truncate mr-2">{row.issue}</span>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="text-[11px] text-slate-400 font-mono">{row.count}</span>
-                              <span className="font-bold font-mono text-white">{row.percent}%</span>
-                            </div>
-                          </div>
-                          <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-                            <div className={`h-full rounded-full ${row.color}`} style={{ width: `${row.percent}%` }} />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-
-            {/* Row 4: Quick Action Shortcuts */}
-            <div className="p-4 rounded-2xl bg-[#0b0f19] border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2 text-slate-400">
-                <Sparkles className="w-4 h-4 text-orange-400" />
-                <span className="font-medium text-slate-300">ทางลัดการทำงานด่วน:</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveView('table')}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#111827] hover:bg-slate-800 text-slate-200 hover:text-white border border-slate-700 font-medium cursor-pointer transition-colors flex items-center gap-1.5"
-                >
-                  <TableIcon className="w-3.5 h-3.5 text-orange-400" />
-                  <span>เปิดตารางจัดการใบงาน</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveView('calendar')}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#111827] hover:bg-slate-800 text-slate-200 hover:text-white border border-slate-700 font-medium cursor-pointer transition-colors flex items-center gap-1.5"
-                >
-                  <CalendarDays className="w-3.5 h-3.5 text-blue-400" />
-                  <span>ดูคิวงานในปฏิทิน</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenMobileSim}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#111827] hover:bg-slate-800 text-slate-200 hover:text-white border border-slate-700 font-medium cursor-pointer transition-colors flex items-center gap-1.5"
-                >
-                  <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>จำลองแอปมือถือช่าง</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsCreateModalOpen(true)}
-                  className="px-3.5 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold cursor-pointer transition-colors flex items-center gap-1.5 shadow-sm"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>+ สร้างใบงานใหม่</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+            }
+            setActiveView('table');
+          }}
+          onSelectTicketId={(id) => {
+            const target = projectTickets.find((t) => t.id === id);
+            if (target) {
+              setSelectedTicket(target);
+              setDetailTab('info');
+            }
+          }}
+        />
+      )}
 
       {/* 🌟 MODAL: มอบหมายช่าง & กำหนดวันนัดหมาย (เพื่อให้งานขึ้นบนปฏิทินทันทีตามที่ผู้ใช้สั่ง) */}
       {assigningTicket && (
@@ -5369,6 +4551,24 @@ export function TicketsTab({ project }: Props) {
                 />
               </div>
 
+              <div>
+                <label className="font-semibold text-slate-300 block mb-1">
+                  หมวดหมู่ปัญหา (Issue Category สำหรับวิเคราะห์บน Dashboard)
+                </label>
+                <select
+                  value={createIssueCategory}
+                  onChange={(e) => setCreateIssueCategory(e.target.value)}
+                  className="w-full h-[40px] px-3 rounded-xl bg-[#0b0f19] border border-slate-700 text-white focus:border-orange-500 cursor-pointer"
+                >
+                  <option value="AUTO">✨ วิเคราะห์จัดหมวดหมู่อัตโนมัติจากอาการ</option>
+                  {getPresetIssueCategoriesForStore(project.category).map((p) => (
+                    <option key={p.id} value={p.label}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {project.requiredFields.length > 0 && (
                 <div className="p-3.5 rounded-xl bg-[#0b0f19]/80 border border-slate-800 space-y-3">
                   <div className="flex items-center justify-between">
@@ -5520,6 +4720,35 @@ export function TicketsTab({ project }: Props) {
                   className="w-full p-3 rounded-xl bg-[#0b0f19] border border-slate-700 text-white focus:border-orange-500 focus:outline-none"
                 />
               </div>
+
+              <div>
+                <label className="font-semibold text-slate-300 block mb-1">
+                  หมวดหมู่ปัญหา (Issue Category)
+                </label>
+                <select
+                  value={editingTicket.extraDetails?._issueCategory || 'AUTO'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const nextExtra = { ...(editingTicket.extraDetails || {}) };
+                    if (val === 'AUTO') {
+                      delete nextExtra._issueCategory;
+                    } else {
+                      nextExtra._issueCategory = val;
+                    }
+                    setEditingTicket({ ...editingTicket, extraDetails: nextExtra });
+                  }}
+                  className="w-full h-[40px] px-3 rounded-xl bg-[#0b0f19] border border-slate-700 text-white focus:border-orange-500 cursor-pointer"
+                >
+                  <option value="AUTO">
+                    ✨ วิเคราะห์อัตโนมัติ ({classifyTicketIssueCategory({ ...editingTicket, extraDetails: { ...(editingTicket.extraDetails || {}), _issueCategory: '' } }, project.category).label})
+                  </option>
+                  {getPresetIssueCategoriesForStore(project.category).map((p) => (
+                    <option key={p.id} value={p.label}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="p-4 border-t border-slate-800 bg-[#0f172a] flex items-center justify-end gap-2.5">
@@ -5535,6 +4764,15 @@ export function TicketsTab({ project }: Props) {
                 onClick={() => {
                   if (!project.id.startsWith('proj-')) {
                     const cleanPhone = editingTicket.customerPhone.replace(/[\s-]/g, '');
+                    const mergedExtra: Record<string, unknown> = {
+                      ...(editingTicket.extraDetails || {}),
+                    };
+                    if (mergedExtra._channel === undefined && editingTicket.channel) {
+                      mergedExtra._channel = editingTicket.channel;
+                    }
+                    if (mergedExtra._priority === undefined && editingTicket.priority) {
+                      mergedExtra._priority = editingTicket.priority;
+                    }
                     updateProjectTicketApi(project.id, editingTicket.id, {
                       customerName: editingTicket.customerName.trim(),
                       ...(cleanPhone && cleanPhone !== '-' ? { customerPhone: cleanPhone } : {}),
@@ -5542,6 +4780,7 @@ export function TicketsTab({ project }: Props) {
                       symptom: editingTicket.symptom.trim(),
                       ...(editingTicket.address?.trim() ? { address: editingTicket.address.trim() } : {}),
                       ...(editingTicket.preferredDate ? { preferredDate: editingTicket.preferredDate } : {}),
+                      extraFields: mergedExtra,
                     }).catch(handleSyncError);
                   }
                   setTickets((prev) => prev.map((t) => (t.id === editingTicket.id ? editingTicket : t)));
@@ -5902,6 +5141,17 @@ export function TicketsTab({ project }: Props) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Export Report & Data Analytics Modal (Weekly / Monthly / Yearly • PDF Charts & Tables + Multi-Sheet Excel) */}
+      {isExportAnalyticsOpen && (
+        <ExportAnalyticsModal
+          isOpen={isExportAnalyticsOpen}
+          onClose={() => setIsExportAnalyticsOpen(false)}
+          project={project}
+          tickets={projectTickets}
+          onExportSuccess={(msg) => showToast(msg, 'success')}
+        />
       )}
     </div>
   );
