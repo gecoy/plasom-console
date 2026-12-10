@@ -99,6 +99,20 @@ export const createConversationWebhookSchema = z.object({
     .max(100),
 });
 
+export const generateProjectQuestionsSchema = z.object({
+  category: z.string().trim().min(2, "กรุณาระบุประเภทธุรกิจอย่างน้อย 2 ตัวอักษร").max(100),
+  storeName: z.string().trim().max(100).optional(),
+  count: z.coerce.number().int().min(3).max(8).optional().default(5),
+});
+
+export const aiGeneratedQuestionsOutputSchema = z.object({
+  questions: z
+    .array(z.string().trim().min(2).max(80))
+    .min(3)
+    .max(8),
+});
+
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 export type UpdateProjectTicketInput = z.infer<typeof updateProjectTicketSchema>;
+export type GenerateProjectQuestionsInput = z.infer<typeof generateProjectQuestionsSchema>;

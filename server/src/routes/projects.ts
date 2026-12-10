@@ -1,9 +1,11 @@
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
 import {
   createProject,
   createProjectTechnician,
   deleteProject,
   deleteProjectTechnician,
+  generateProjectQuestions,
   getProjectById,
   getProjectReviews,
   createProjectReview,
@@ -24,10 +26,19 @@ import { authRequired } from "../middleware/auth";
 
 const router = Router();
 
+const aiQuestionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 นาที
+  max: 15, // สูงสุด 15 ครั้งต่อ IP เพื่อคุมต้นทุน LLM
+  message: { success: false, error: "สร้างคำถามด้วย AI บ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่" },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 router.use(authRequired);
 
 router.get("/", getProjects);
 router.post("/", createProject);
+router.post("/generate-questions", aiQuestionLimiter, generateProjectQuestions);
 router.get("/:projectId", getProjectById);
 router.patch("/:projectId", updateProject);
 router.delete("/:projectId", deleteProject);
