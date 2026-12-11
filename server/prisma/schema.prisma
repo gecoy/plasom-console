@@ -16,16 +16,16 @@ datasource db {
 // ===========================
 
 enum TicketStatus {
-  SUBMITTED   // ส่งเรื่องแล้ว
-  RECEIVED    // รับเรื่องแล้ว
+  SUBMITTED // ส่งเรื่องแล้ว
+  RECEIVED // รับเรื่องแล้ว
   IN_PROGRESS // ช่างกำลังเข้าซ่อม
-  COMPLETED   // เสร็จสิ้น
-  CANCELLED   // ยกเลิก
+  COMPLETED // เสร็จสิ้น
+  CANCELLED // ยกเลิก
 }
 
 enum ServiceType {
-  CLEANING     // ล้างแอร์
-  REPAIR       // ซ่อมแอร์
+  CLEANING // ล้างแอร์
+  REPAIR // ซ่อมแอร์
   INSTALLATION // ติดตั้ง/ย้ายแอร์
 }
 
@@ -47,17 +47,22 @@ enum MessageSender {
   STAFF
 }
 
+enum LineMessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
 // ===========================
 // Models
 // ===========================
 
 model User {
-  id           String    @id @default(cuid())
+  id           String   @id @default(cuid())
   name         String
-  phone        String    @unique
+  phone        String   @unique
   passwordHash String
-  role         Role      @default(CUSTOMER)
-  createdAt    DateTime  @default(now())
+  role         Role     @default(CUSTOMER)
+  createdAt    DateTime @default(now())
 
   tickets  Ticket[]
   messages Message[]
@@ -66,40 +71,41 @@ model User {
 }
 
 model Project {
-  id                 String   @id @default(cuid())
-  ownerId            String
-  name               String
-  category           String
-  branchName         String
-  chatbotConnected   Boolean  @default(false)
-  botnoiBotId        String?
-  voicebotConnected  Boolean  @default(false)
-  voiceAgentId       String?
-  greetingMessage    String   @default("")
-  requiredFields     String[] @default([])
-  features           Json     @default("{}")
-  webhookSecretHash  String
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                String   @id @default(cuid())
+  ownerId           String
+  name              String
+  category          String
+  branchName        String
+  chatbotConnected  Boolean  @default(false)
+  botnoiBotId       String?
+  voicebotConnected Boolean  @default(false)
+  voiceAgentId      String?
+  greetingMessage   String   @default("")
+  requiredFields    String[] @default([])
+  features          Json     @default("{}")
+  webhookSecretHash String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
-  owner        User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  tickets      Ticket[]
-  technicians  Technician[]
-  reviews      Review[]
+  owner            User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  tickets          Ticket[]
+  technicians      Technician[]
+  reviews          Review[]
   botnoiChatEvents BotnoiChatEvent[]
+  lineChannels     LineChannel[]
 
   @@index([ownerId])
   @@index([botnoiBotId])
 }
 
 model Technician {
-  id          String           @id @default(cuid())
-  name        String
-  phone       String
-  area        String           // พื้นที่รับผิดชอบ
-  specialty   String?
-  status      TechnicianStatus @default(AVAILABLE)
-  projectId   String?
+  id        String           @id @default(cuid())
+  name      String
+  phone     String
+  area      String // พื้นที่รับผิดชอบ
+  specialty String?
+  status    TechnicianStatus @default(AVAILABLE)
+  projectId String?
 
   project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
   tickets Ticket[]
@@ -108,22 +114,22 @@ model Technician {
 }
 
 model Ticket {
-  id            String      @id @default(cuid())
-  trackingCode  String      @unique  // รหัสติดตาม รูปแบบ CC-YYYYMMDD-XXXX
+  id            String       @id @default(cuid())
+  trackingCode  String       @unique // รหัสติดตาม รูปแบบ CC-YYYYMMDD-XXXX
   service       ServiceType
-  brand         String      // ยี่ห้อแอร์
-  symptom       String      // อาการเสีย
-  address       String      // ที่อยู่
-  lat           Float?      // พิกัด latitude (optional)
-  lng           Float?      // พิกัด longitude (optional)
-  preferredDate DateTime    // วัน-เวลาที่สะดวก
-  note          String?     // หมายเหตุ
-  extraFields   Json        @default("{}")
+  brand         String // ยี่ห้อแอร์
+  symptom       String // อาการเสีย
+  address       String // ที่อยู่
+  lat           Float? // พิกัด latitude (optional)
+  lng           Float? // พิกัด longitude (optional)
+  preferredDate DateTime // วัน-เวลาที่สะดวก
+  note          String? // หมายเหตุ
+  extraFields   Json         @default("{}")
   status        TicketStatus @default(SUBMITTED)
 
   // ห้องแชท Botnoi ที่ผูกกับใบงานนี้ (ใช้รับประวัติแชทและส่งข้อความขอรีวิว)
   botnoiSourceId    String?
-  botnoiChannel     String?   // line / facebook / app
+  botnoiChannel     String? // line / facebook / app
   reviewRequestedAt DateTime?
 
   // ข้อมูลผู้แจ้ง (ลูกค้าอาจไม่ได้ล็อกอิน)
@@ -131,23 +137,23 @@ model Ticket {
   customerPhone String
 
   // ความสัมพันธ์ optional
-  userId        String?
-  user          User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
-  projectId     String?
-  project       Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
-  technicianId  String?
-  technician    Technician?  @relation(fields: [technicianId], references: [id], onDelete: SetNull)
+  technicianId String?
+  technician   Technician? @relation(fields: [technicianId], references: [id], onDelete: SetNull)
 
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   // ตารางลูก
-  images        TicketImage[]
-  statusLogs    StatusLog[]
-  messages      Message[]
-  review        Review?
+  images     TicketImage[]
+  statusLogs StatusLog[]
+  messages   Message[]
+  review     Review?
 
   // Index สำหรับ query ที่ใช้บ่อย
   @@index([customerPhone])
@@ -166,25 +172,25 @@ model TicketImage {
 model StatusLog {
   id        String       @id @default(cuid())
   status    TicketStatus // สถานะ ณ ตอนนั้น
-  note      String?      // หมายเหตุเพิ่มเติม
+  note      String? // หมายเหตุเพิ่มเติม
   ticket    Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   ticketId  String
   createdAt DateTime     @default(now())
 }
 
 model Message {
-  id        String   @id @default(cuid())
+  id        String        @id @default(cuid())
   text      String
-  fromStaff Boolean  @default(false) // Legacy staff/customer flag
+  fromStaff Boolean       @default(false) // Legacy staff/customer flag
   sender    MessageSender @default(CUSTOMER)
-  botnoiMid String?  @unique // message id จาก Botnoi กันบันทึกซ้ำ
+  botnoiMid String?       @unique // message id จาก Botnoi กันบันทึกซ้ำ
 
-  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  ticketId  String
+  ticket   Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  ticketId String
 
   // ผู้ส่งอาจเป็น User ในระบบหรือไม่ก็ได้
-  userId    String?
-  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
 
@@ -192,19 +198,19 @@ model Message {
 }
 
 model Review {
-  id           String   @id @default(cuid())
-  projectId    String
-  ticketId     String?  @unique
-  userId       String?
-  customerName String
-  rating       Int
-  comment      String   @default("")
+  id                 String    @id @default(cuid())
+  projectId          String
+  ticketId           String?   @unique
+  userId             String?
+  customerName       String
+  rating             Int
+  comment            String    @default("")
   commentRequestedAt DateTime? // รอคำติชมจากลูกค้าทาง LINE หลังให้ดาว (null = ไม่ได้รอแล้ว)
-  createdAt    DateTime @default(now())
+  createdAt          DateTime  @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   ticket  Ticket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
-  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([projectId, createdAt])
 }
@@ -213,16 +219,16 @@ model Review {
 // แชทจาก Botnoi ที่ยังไม่มีใบงานให้ผูก (พักไว้ แล้วย้ายเข้า Message เมื่อสร้างใบงาน)
 // ===========================
 model BotnoiChatEvent {
-  id        String        @id @default(cuid())
-  projectId String
-  sourceId  String
-  channel   String
-  sender    MessageSender
-  text      String
-  customerName String?    // ชื่อโปรไฟล์ LINE ของลูกค้า (แสดงในหน้าแชทก่อนเปิดใบงาน)
-  mid       String?       @unique
-  sentAt    DateTime
-  createdAt DateTime      @default(now())
+  id           String        @id @default(cuid())
+  projectId    String
+  sourceId     String
+  channel      String
+  sender       MessageSender
+  text         String
+  customerName String? // ชื่อโปรไฟล์ LINE ของลูกค้า (แสดงในหน้าแชทก่อนเปิดใบงาน)
+  mid          String?       @unique
+  sentAt       DateTime
+  createdAt    DateTime      @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
@@ -240,4 +246,74 @@ model BotnoiEventLog {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// LINE Native messaging (kept separate from BOTNOI chat and Voicebot data).
+model LineChannel {
+  id                     String   @id @default(cuid())
+  projectId              String
+  channelId              String   @unique
+  channelSecretEncrypted String
+  accessTokenEncrypted   String
+  enabled                Boolean  @default(true)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  project       Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  conversations LineConversation[]
+  events        LineWebhookEvent[]
+  messages      LineMessage[]
+
+  @@index([projectId, enabled])
+}
+
+model LineConversation {
+  id              String    @id @default(cuid())
+  channelId       String
+  lineUserId      String
+  lastMessageAt   DateTime?
+  lastMessageText String?
+  lastMessageType String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  channel  LineChannel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  messages LineMessage[]
+
+  @@unique([channelId, lineUserId])
+  @@index([channelId, lastMessageAt])
+}
+
+model LineWebhookEvent {
+  id             String    @id @default(cuid())
+  channelId      String
+  webhookEventId String
+  eventType      String
+  eventTimestamp DateTime?
+  processedAt    DateTime  @default(now())
+
+  channel LineChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, webhookEventId])
+  @@index([channelId, processedAt])
+}
+
+model LineMessage {
+  id             String               @id @default(cuid())
+  channelId      String
+  conversationId String
+  lineMessageId  String?
+  sourceEventId  String?
+  direction      LineMessageDirection
+  messageType    String
+  text           String?
+  sentAt         DateTime
+  createdAt      DateTime             @default(now())
+
+  channel      LineChannel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  conversation LineConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, lineMessageId])
+  @@unique([channelId, sourceEventId])
+  @@index([conversationId, sentAt])
 }

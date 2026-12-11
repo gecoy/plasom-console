@@ -16,6 +16,7 @@ import adminRouter from "./routes/admin";
 import projectRouter from "./routes/projects";
 import webhookRouter from "./routes/webhooks";
 import botnoiRouter from "./routes/botnoi.routes";
+import lineWebhookRouter from "./routes/line.routes";
 import { getTechnicians } from "./controllers/admin.controller";
 
 const app = express();
@@ -62,6 +63,9 @@ app.use(
   })
 );
 
+// LINE signature verification requires untouched request bytes; mount this before express.json().
+app.use("/api/line/webhook", express.raw({ type: "application/json", limit: "1mb" }));
+
 // จำกัดขนาด payload เพื่อป้องกัน Memory Exhaustion / DoS
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
@@ -78,6 +82,7 @@ const apiLimiter = rateLimit({
   legacyHeaders: false,
 });
 app.use("/api", apiLimiter);
+app.use("/api/line/webhook", lineWebhookRouter);
 
 // ===========================
 // เสิร์ฟไฟล์รูปที่อัปโหลด (พร้อม Security Headers ป้องกัน MIME Sniffing & XSS)
