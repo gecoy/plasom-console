@@ -30,6 +30,7 @@ import {
   Star,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { ThemeToggle } from '../theme/ThemeToggle';
 import {
   loadProjects,
   loadDemoProjectsForUser,
@@ -414,6 +415,8 @@ export function ProjectsListPage() {
                 {user?.name}
               </span>
             </div>
+
+            <ThemeToggle variant="pill" />
 
             <button
               type="button"

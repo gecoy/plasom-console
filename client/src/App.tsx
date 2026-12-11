@@ -20,8 +20,8 @@ function RouteAndWidgetController() {
   return (
     <style>{`
       html, body {
-        background-color: #0b0f19 !important;
-        color: #f1f5f9 !important;
+        background-color: var(--plasom-page-bg, #0b0f19) !important;
+        color: var(--plasom-page-fg, #f1f5f9) !important;
       }
       body.hide-floating-widgets > *:not(#root):not(script):not(style):not(link) {
         display: none !important;

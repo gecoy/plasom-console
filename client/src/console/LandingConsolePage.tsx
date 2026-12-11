@@ -28,6 +28,7 @@ import {
   Activity,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { ThemeToggle } from '../theme/ThemeToggle';
 import { ScrollReveal, Tilt3DCard, NumberTicker } from '../components/InteractiveUI';
 import {
   AuroraBackground,
@@ -312,6 +313,8 @@ export function LandingConsolePage() {
                 </>
               )}
             </div>
+
+            <ThemeToggle className="md:-ml-1" />
 
             {/* Mobile Hamburger Button */}
             <button

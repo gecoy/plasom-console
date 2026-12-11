@@ -17,6 +17,8 @@ import '@fontsource/jetbrains-mono/500.css'
 import '@fontsource/jetbrains-mono/600.css'
 import '@fontsource/jetbrains-mono/700.css'
 import './index.css'
+// ธีมสว่าง (เปิดเมื่อ <html data-theme="light">)
+import './theme/light-theme.css'
 import App from './App'
 
 const queryClient = new QueryClient({

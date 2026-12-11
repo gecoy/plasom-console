@@ -33,6 +33,16 @@
       }
     }
   </style>
+  <script>
+    // ใส่ธีมก่อนหน้าเว็บโหลด กันหน้าจอกระพริบจากมืดเป็นสว่าง
+    (function () {
+      try {
+        var t = localStorage.getItem('plasom_theme') === 'light' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', t);
+        document.documentElement.style.colorScheme = t;
+      } catch (e) {}
+    })();
+  </script>
 </head>
 
 <body class="font-sans antialiased text-slate-100 bg-[#0b0f19] selection:bg-orange-500 selection:text-white">

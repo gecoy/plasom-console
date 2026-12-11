@@ -25,6 +25,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { ThemeToggle } from '../theme/ThemeToggle';
 import {
   loadProjects,
   saveNewProject,
@@ -867,6 +868,7 @@ export function ConsoleLayout() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <ThemeToggle />
             <button
               type="button"
               onClick={handleCopyWebhook}
