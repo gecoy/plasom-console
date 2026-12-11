@@ -23,6 +23,7 @@ import {
 } from "../controllers/project.controller";
 import { getProjectTechnicianAvailability } from "../controllers/schedule.controller";
 import { authRequired } from "../middleware/auth";
+import lineChatRouter from "./lineChat.routes";
 
 const router = Router();
 
@@ -47,6 +48,7 @@ router.post("/:projectId/webhook-secret", rotateProjectWebhookSecret);
 router.get("/:projectId/tickets", getProjectTickets);
 router.post("/:projectId/tickets", createProjectTicket);
 router.get("/:projectId/conversations", getProjectConversations);
+router.use("/:projectId/line-chat", lineChatRouter);
 router.get("/:projectId/tickets/:ticketId/messages", getProjectTicketMessages);
 router.patch("/:projectId/tickets/:ticketId", updateProjectTicket);
 router.get("/:projectId/technicians/availability", getProjectTechnicianAvailability);

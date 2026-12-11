@@ -77,5 +77,11 @@ npm run dev
 
 ---
 
+## 📚 เอกสารทางเทคนิคเพิ่มเติม
+- [LINE Native Customer Chat — Backend Foundation (Schema & API Contract)](docs/line-native-chat-foundation.md)
+- [การเชื่อมช่องทาง + ตารางเวลาช่าง](docs/integration-and-schedule.md)
+
+---
+
 ## 📄 License
 MIT License

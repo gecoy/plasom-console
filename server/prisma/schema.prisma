@@ -47,6 +47,44 @@ enum MessageSender {
   STAFF
 }
 
+enum LineChannelStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum LineConversationType {
+  CUSTOMER_1TO1
+}
+
+enum LineConversationStatus {
+  OPEN
+  RESOLVED
+  ARCHIVED
+}
+
+enum LineMessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum LineMessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  AUDIO
+  FILE
+  STICKER
+  LOCATION
+  UNSUPPORTED
+}
+
+enum LineMessageDeliveryStatus {
+  RECEIVED
+  PENDING
+  SENT
+  FAILED
+}
+
 // ===========================
 // Models
 // ===========================
@@ -59,10 +97,11 @@ model User {
   role         Role      @default(CUSTOMER)
   createdAt    DateTime  @default(now())
 
-  tickets  Ticket[]
-  messages Message[]
-  projects Project[]
-  reviews  Review[]
+  tickets          Ticket[]
+  messages         Message[]
+  projects         Project[]
+  reviews          Review[]
+  sentLineMessages LineMessage[]
 }
 
 model Project {
@@ -82,11 +121,15 @@ model Project {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
-  owner        User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  tickets      Ticket[]
-  technicians  Technician[]
-  reviews      Review[]
-  botnoiChatEvents BotnoiChatEvent[]
+  owner             User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  tickets           Ticket[]
+  technicians       Technician[]
+  reviews           Review[]
+  botnoiChatEvents  BotnoiChatEvent[]
+  lineChannels      LineChannel[]
+  lineCustomers     LineCustomer[]
+  lineConversations LineConversation[]
+  lineMessages      LineMessage[]
 
   @@index([ownerId])
   @@index([botnoiBotId])
@@ -240,4 +283,105 @@ model BotnoiEventLog {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// ===========================
+// LINE Native Customer Chat (1:1 Multi-Tenant / Multi-LINE OA)
+// แยกจากระบบ Botnoi และ LINE Group Chat อย่างชัดเจน
+// ===========================
+
+model LineChannel {
+  id                    String            @id @default(cuid())
+  projectId             String
+  name                  String
+  lineChannelId         String
+  lineDestination       String?
+  channelSecretEnc      String?
+  channelAccessTokenEnc String?
+  status                LineChannelStatus @default(ACTIVE)
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  project       Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  customers     LineCustomer[]
+  conversations LineConversation[]
+  messages      LineMessage[]
+
+  @@unique([projectId, lineChannelId])
+  @@unique([lineDestination])
+  @@index([projectId, status])
+}
+
+model LineCustomer {
+  id              String    @id @default(cuid())
+  projectId       String
+  channelId       String
+  lineUserId      String
+  displayName     String?
+  pictureUrl      String?
+  statusMessage   String?
+  profileSyncedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  project       Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  channel       LineChannel        @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  conversations LineConversation[]
+
+  @@unique([projectId, channelId, lineUserId])
+  @@index([projectId, channelId])
+}
+
+model LineConversation {
+  id                   String                 @id @default(cuid())
+  projectId            String
+  channelId            String
+  customerId           String
+  conversationType     LineConversationType   @default(CUSTOMER_1TO1)
+  status               LineConversationStatus @default(OPEN)
+  lastMessageId        String?
+  lastMessageText      String?
+  lastMessageType      LineMessageType?
+  lastMessageDirection LineMessageDirection?
+  lastMessageAt        DateTime?
+  unreadCount          Int                    @default(0)
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+
+  project  Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  channel  LineChannel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  customer LineCustomer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  messages LineMessage[]
+
+  @@unique([projectId, channelId, customerId])
+  @@index([projectId, lastMessageAt(sort: Desc), id(sort: Desc)])
+  @@index([projectId, channelId, status, lastMessageAt(sort: Desc)])
+}
+
+model LineMessage {
+  id                 String                    @id @default(cuid())
+  projectId          String
+  channelId          String
+  conversationId     String
+  direction          LineMessageDirection
+  messageType        LineMessageType
+  text               String?
+  payload            Json                      @default("{}")
+  lineMessageId      String?
+  lineWebhookEventId String?
+  deliveryStatus     LineMessageDeliveryStatus @default(RECEIVED)
+  deliveryError      String?
+  sentByUserId       String?
+  sentAt             DateTime
+  createdAt          DateTime                  @default(now())
+
+  project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  channel      LineChannel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  conversation LineConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sentByUser   User?            @relation(fields: [sentByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([channelId, lineMessageId])
+  @@unique([channelId, lineWebhookEventId])
+  @@index([conversationId, sentAt(sort: Asc), id(sort: Asc)])
+  @@index([projectId, conversationId, sentAt(sort: Desc), id(sort: Desc)])
 }
