@@ -42,6 +42,7 @@ import {
 } from './consoleApi';
 import { TicketsTab } from './tabs/TicketsTab';
 import { ConversationsTab } from './tabs/ConversationsTab';
+import { LineCustomerChatTab } from './tabs/LineCustomerChatTab';
 import { SatisfactionTab } from './tabs/SatisfactionTab';
 import { TechniciansTab } from './tabs/TechniciansTab';
 import { SetupGuideTab } from './tabs/SetupGuideTab';
@@ -49,7 +50,7 @@ import { BusinessInsightDashboard } from './analytics/BusinessInsightDashboard';
 import { belongsToProject, averageRating, avatarInitial } from './tabs/tabUtils';
 import { AuroraBackground, GlowingCard, ShimmerLink } from '../components/ui/twenty-first';
 
-type TabKey = 'tickets' | 'dashboard' | 'conversations' | 'satisfaction' | 'technicians' | 'guide';
+type TabKey = 'tickets' | 'dashboard' | 'conversations' | 'satisfaction' | 'technicians' | 'guide' | 'line-chat';
 
 interface NavMenuItem {
   key: TabKey;
@@ -307,6 +308,12 @@ export function ConsoleLayout() {
       badge: threadsCount,
     },
 
+    ...(isLiveProject ? [{
+      key: 'line-chat' as const,
+      label: 'Customer LINE Chat',
+      shortLabel: 'LINE Chat',
+      icon: MessageSquareText,
+    }] : []),
     {
       key: 'satisfaction',
       label: 'ความพึงพอใจลูกค้า (CSAT)',
@@ -916,6 +923,7 @@ export function ConsoleLayout() {
               />
             )}
             {activeTab === 'conversations' && <ConversationsTab project={currentProject} />}
+            {activeTab === 'line-chat' && (isLiveProject ? <LineCustomerChatTab projectId={currentProject.id} /> : <p role="status">เลือกโปรเจกต์จริงเพื่อเปิด Customer LINE Chat</p>)}
             {activeTab === 'satisfaction' && <SatisfactionTab project={currentProject} />}
             {activeTab === 'technicians' && (
                 <TechniciansTab
@@ -935,7 +943,7 @@ export function ConsoleLayout() {
         </main>
 
         <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#090e1c]/95 backdrop-blur-xl border-t border-slate-800/90 px-2 py-1.5">
-          <div className="grid grid-cols-6 gap-1">
+          <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${menuItems.length}, minmax(0, 1fr))` }}>
             {menuItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.key;
